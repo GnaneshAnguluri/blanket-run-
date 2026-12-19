@@ -1,0 +1,189 @@
+.wx-root { display: grid; gap: 16px; min-width: 0; max-width: 100%; }
+.wx-section-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.wx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 16px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.wx-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wx-risk-normal, .wx-fresh-fresh {
+  color: var(--green);
+  background: #153b35;
+  border-color: #245a50;
+}
+.wx-risk-elevated {
+  color: #93c8ff;
+  background: #1e3550;
+  border-color: #2e4f77;
+}
+.wx-risk-high, .wx-fresh-stale {
+  color: #ffbe68;
+  background: #41311e;
+  border-color: #6b4e2b;
+}
+.wx-risk-critical, .wx-fresh-invalid {
+  color: var(--red);
+  background: #482a31;
+  border-color: #703942;
+}
+.wx-risk-unknown, .wx-fresh-unavailable {
+  color: var(--muted);
+  background: #222e3d;
+  border-color: #364557;
+}
+.wx-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px;
+}
+.wx-kpi {
+  background: #0e1620;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.wx-kpi strong {
+  display: block;
+  font-size: 22px;
+  color: #f0f4fb;
+  letter-spacing: -0.5px;
+  margin-top: 2px;
+}
+.wx-kpi-crit strong { color: var(--red); }
+.wx-kpi-warn strong { color: #ffbe68; }
+.wx-kpi-ok strong { color: var(--green); }
+.wx-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.wx-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+.wx-block {
+  background: #0e1620;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+.wx-temp-main {
+  font-size: 28px;
+  font-weight: 700;
+  color: #f0f4fb;
+  letter-spacing: -0.8px;
+  line-height: 1.15;
+}
+.wx-metrics-mini {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.wx-metrics-mini div {
+  background: #141e2a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.wx-metrics-mini b { display: block; font-size: 14px; color: #f0f4fb; }
+.wx-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  color: #c3cfde;
+  font-size: 13px;
+}
+.wx-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0e1620;
+}
+.wx-table-wrap table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.wx-table-wrap th, .wx-table-wrap td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.wx-table-wrap tbody tr:last-child td { border-bottom: none; }
+.wx-row-selected { background: #1b2838; }
+.wx-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  gap: 10px;
+}
+.wx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.wx-disclaimer {
+  font-size: 12px;
+  color: var(--muted);
+  border-left: 3px solid var(--orange);
+  padding-left: 10px;
+  margin-top: 10px;
+}
+.wx-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.wx-attribution a, .wx-chip-link {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.wx-chip-link { margin-left: 4px; }
+@media (max-width: 760px) {
+  .wx-grid-2, .wx-cards { grid-template-columns: 100%; }
+  .wx-kpis, .wx-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .wx-config-grid { grid-template-columns: 100%; }
+}

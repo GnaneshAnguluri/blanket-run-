@@ -1,102 +1,343 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Blanket Run serverless backend - single-table DynamoDB with Cognito JWT RBAC,
+  HTTPS-only S3 photo pipeline, WebSocket live updates, and SQS/SNS escalation.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: Single-table DynamoDB + HttpApi (Cognito JWT) + WebSocket API + S3 raw->clean JPEG pipeline + SQS/SNS escalations
+    must:
+      - No donor Cognito group (ADR-001); keep exactly 5 human groups
+      - Never store secrets or PII in parameters or Metadata
+      - Enforce HTTPS-only S3 access and least-privilege IAM on App
+    ref:
+      - at: docs/architecture.md
+        has: ADR-001, RBAC matrix, DynamoDB access patterns, identity model
+        scope: stack
+
 Parameters:
-  AllowedOrigin:
-    Type: String
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Description: Comma-separated origins allowed by HTTP API CORS and S3 upload CORS.
     Default: http://localhost:5173
+  GuestMode:
+    Type: String
+    Description: Enables the volunteer-scoped guest sandbox endpoint (POST /api/guest).
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  PublicVolunteerSignup:
+    Type: String
+    Description: Enables public self-service volunteer signup limited to PublicScope (POST /api/signup).
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  PublicScope:
+    Type: String
+    Description: Tenant scope (<org>#<city>) assigned to public volunteer signups.
+    Default: demo#south_delhi
+    AllowedPattern: '^[A-Za-z0-9_-]{1,40}#[A-Za-z0-9_-]{1,40}$'
+
 Resources:
   Pool:
     Type: AWS::Cognito::UserPool
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Admin-only provisioning prevents unverified self-signup; custom attrs carry tenant scope and initial site assignment
+        must:
+          - Keep orgId, cityCode, and site schema names stable (immutable post-creation)
+          - Keep strong password policy aligned with backend validatePasswordStrength (>=10 chars, upper/lower/digit/symbol)
+        mutable: change-with-constraints
     Properties:
-      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
       Schema:
-        - {Name: orgId, AttributeDataType: String, Mutable: true}
-        - {Name: cityCode, AttributeDataType: String, Mutable: true}
-        - {Name: site, AttributeDataType: String, Mutable: true}
+        - Name: orgId
+          AttributeDataType: String
+          Mutable: true
+        - Name: cityCode
+          AttributeDataType: String
+          Mutable: true
+        - Name: site
+          AttributeDataType: String
+          Mutable: true
+
   Client:
     Type: AWS::Cognito::UserPoolClient
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: >-
+          Public SPA client without secret; SRP & refresh handle interactive login while
+          ALLOW_ADMIN_USER_PASSWORD_AUTH supports server-side POST /api/guest token issuance
+          via AdminInitiateAuth (protected by IAM cognito-idp:AdminInitiateAuth)
+        must:
+          - Keep WriteAttributes limited to email so users cannot modify custom:orgId, custom:cityCode, or custom:site
+          - Keep ID/access token validity short (60 min) to bound stale-claim windows alongside server-side revocation
+        mutable: change-with-constraints
     Properties:
       UserPoolId: !Ref Pool
       GenerateSecret: false
-      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH, ALLOW_ADMIN_USER_PASSWORD_AUTH]
-      ReadAttributes: [email, 'custom:orgId', 'custom:cityCode', 'custom:site']
-      WriteAttributes: [email]
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_ADMIN_USER_PASSWORD_AUTH
+      ReadAttributes:
+        - email
+        - 'custom:orgId'
+        - 'custom:cityCode'
+        - 'custom:site'
+      WriteAttributes:
+        - email
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+
   Groupadmin:
     Type: AWS::Cognito::UserPoolGroup
-    Properties: {UserPoolId: !Ref Pool, GroupName: admin}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Full tenant admin role (audit verify, site archive, role changes, privileged account/invite approval)
+        must:
+          - GroupName must match packages/shared.ts roles enum
+    Properties:
+      UserPoolId: !Ref Pool
+      GroupName: admin
+
   Groupcoordinator:
     Type: AWS::Cognito::UserPoolGroup
-    Properties: {UserPoolId: !Ref Pool, GroupName: coordinator}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Day-to-day city operations role without audit logs, site archiving, or role changes
+        must:
+          - GroupName must match packages/shared.ts roles enum
+    Properties:
+      UserPoolId: !Ref Pool
+      GroupName: coordinator
+
   Grouppointmanager:
     Type: AWS::Cognito::UserPoolGroup
-    Properties: {UserPoolId: !Ref Pool, GroupName: point_manager}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Collection-point intake, wash, and lot correction role scoped to assigned sites
+        must:
+          - GroupName must match packages/shared.ts roles enum
+    Properties:
+      UserPoolId: !Ref Pool
+      GroupName: point_manager
+
   Groupshelterstaff:
     Type: AWS::Cognito::UserPoolGroup
-    Properties: {UserPoolId: !Ref Pool, GroupName: shelter_staff}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Shelter need management and handover PIN rotation role scoped to assigned sites
+        must:
+          - GroupName must match packages/shared.ts roles enum
+    Properties:
+      UserPoolId: !Ref Pool
+      GroupName: shelter_staff
+
   Groupvolunteer:
     Type: AWS::Cognito::UserPoolGroup
-    Properties: {UserPoolId: !Ref Pool, GroupName: volunteer}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Transport/delivery role and sole target group for guest sandbox and public volunteer signup
+        must:
+          - GroupName must match packages/shared.ts roles enum
+    Properties:
+      UserPoolId: !Ref Pool
+      GroupName: volunteer
+
   Inventory:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Single-table design with zero GSIs/scans; streams drive WS broadcasts & SQS surplus escalations; PITR protects relief records
+        must:
+          - Retain on delete/replace to prevent inventory & audit history loss
+          - StreamViewType NEW_AND_OLD_IMAGES required to detect surplus alert transitions
+          - Keep TTL attribute named ttl for receipts, tickets, sockets, and invite lookups
+        mutable: change-with-constraints
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - {AttributeName: pk, AttributeType: S}
-        - {AttributeName: sk, AttributeType: S}
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
       KeySchema:
-        - {AttributeName: pk, KeyType: HASH}
-        - {AttributeName: sk, KeyType: RANGE}
-      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
-      StreamSpecification: {StreamViewType: NEW_AND_OLD_IMAGES}
-      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
   Photos:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Two-stage photo bucket (raw/ presigned upload -> Lambda JPEG re-encode -> clean/); versioning + lifecycle contain storage & raw uploads
+        must:
+          - Keep all four PublicAccessBlock flags true and SSE enabled
+          - Restrict CORS AllowedHeaders to content-type and content-length to match presigned signableHeaders
+        mutable: change-with-constraints
     Properties:
-      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       BucketEncryption:
         ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
       LifecycleConfiguration:
         Rules:
-          - {Id: ExpireRawUploads, Status: Enabled, Prefix: raw/, ExpirationInDays: 1}
-          - {Id: ExpirePhotos, Status: Enabled, ExpirationInDays: 30}
+          - Id: ExpireRawUploads
+            Status: Enabled
+            Prefix: raw/
+            ExpirationInDays: 1
+          - Id: ExpireCleanPhotos
+            Status: Enabled
+            Prefix: clean/
+            ExpirationInDays: 30
+          - Id: ExpireNoncurrentVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
       CorsConfiguration:
         CorsRules:
-          - AllowedMethods: [PUT, GET]
-            AllowedHeaders: ['*']
-            AllowedOrigins: [!Ref AllowedOrigin]
+          - AllowedMethods:
+              - PUT
+              - GET
+            AllowedHeaders:
+              - content-type
+              - content-length
+            AllowedOrigins: !Ref AllowedOrigins
+
+  PhotosPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Enforces TLS-only transport for all presigned uploads, downloads, and Lambda S3 calls
+        must:
+          - Keep aws:SecureTransport false Deny statement covering bucket and objects
+        mutable: change-with-constraints
+    Properties:
+      Bucket: !Ref Photos
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt Photos.Arn
+              - !Sub '${Photos.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
   Alerts:
     Type: AWS::SNS::Topic
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: >-
+          Receives CloudWatch Backlog alarm and audit/surplus escalation alerts;
+          omits alias/aws/sns because CloudWatch Alarms cannot update AWS-managed KMS key policy for Publish
+        mutable: free-to-tune
+
   DeadLetters:
     Type: AWS::SQS::Queue
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Captures escalation messages that fail processing after maxReceiveCount retries for operator inspection
+        must:
+          - Keep SSE-SQS enabled (do not set SqsManagedSseEnabled to false)
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
   Escalations:
     Type: AWS::SQS::Queue
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Buffers delayed surplus-claim redirection escalations emitted by the DynamoDB stream
+        must:
+          - VisibilityTimeout >= 6x App timeout (180 >= 6 * 28) to avoid duplicate delivery on retry
+          - Redrive to DeadLetters after 4 attempts
     Properties:
+      SqsManagedSseEnabled: true
       VisibilityTimeout: 180
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt DeadLetters.Arn
         maxReceiveCount: 4
+
   Backlog:
     Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Alerts operators immediately when any escalation message lands in DeadLetters
     Properties:
+      AlarmDescription: Triggers when DeadLetters has one or more visible failed escalation messages.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
       Dimensions:
-        - {Name: QueueName, Value: !GetAtt DeadLetters.QueueName}
+        - Name: QueueName
+          Value: !GetAtt DeadLetters.QueueName
       Period: 300
       EvaluationPeriods: 1
       Statistic: Maximum
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
-      AlarmActions: [!Ref Alerts]
+      AlarmActions:
+        - !Ref Alerts
+
   Http:
     Type: AWS::Serverless::HttpApi
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Primary REST API with Cognito JWT default authorizer; explicit public routes opt out individually
+        must:
+          - Keep Cognito as DefaultAuthorizer so new routes fail closed by default
+          - Keep AllowedOrigins parameterized (no wildcard with credentials/auth headers)
+        mutable: change-with-constraints
     Properties:
       CorsConfiguration:
-        AllowOrigins: [!Ref AllowedOrigin]
-        AllowHeaders: [authorization, content-type, idempotency-key]
-        AllowMethods: [GET, POST, OPTIONS]
-      DefaultRouteSettings: {ThrottlingBurstLimit: 50, ThrottlingRateLimit: 25}
+        AllowOrigins: !Ref AllowedOrigins
+        AllowHeaders:
+          - authorization
+          - content-type
+          - idempotency-key
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
       Auth:
         DefaultAuthorizer: Cognito
         Authorizers:
@@ -104,20 +345,55 @@ Resources:
             IdentitySource: '$request.header.Authorization'
             JwtConfiguration:
               issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}'
-              audience: [!Ref Client]
+              audience:
+                - !Ref Client
+
   Socket:
     Type: AWS::ApiGatewayV2::Api
-    Properties: {Name: BlanketRunSocket, ProtocolType: WEBSOCKET, RouteSelectionExpression: '$request.body.action'}
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: WebSocket push channel using one-time DynamoDB tickets on $connect and reverse-index cleanup on $disconnect
+        must:
+          - Stack-scoped Name prevents collisions across multi-environment deployments
+    Properties:
+      Name: !Sub '${AWS::StackName}-socket'
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: '$request.body.action'
+
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Explicit 30-day retention prevents unbounded Lambda log storage; name paired with App FunctionName
+        must:
+          - LogGroupName must match App LoggingConfig.LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-app'
+      RetentionInDays: 30
+
   App:
     Type: AWS::Serverless::Function
+    DependsOn: AppLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Single bundled Lambda serving HTTP, WebSocket, DynamoDB stream, SQS, and EventBridge timers; stream/SQS use partial batch failures while HTTP is synchronous
+        must:
+          - Keep s3:DeleteObject scoped to raw/* so clean/ photos cannot be deleted by App
+          - Keep cognito-idp permissions scoped to Pool.Arn with explicit action list
+          - Keep Timeout <= Escalations VisibilityTimeout / 6
+        mutable: change-with-constraints
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-app'
       Runtime: nodejs24.x
-      Architectures: [arm64]
+      Architectures:
+        - arm64
       Handler: index.handler
       CodeUri: dist/
       MemorySize: 512
       Timeout: 28
       Tracing: Active
+      LoggingConfig:
+        LogGroup: !Ref AppLogGroup
       Environment:
         Variables:
           TABLE: !Ref Inventory
@@ -127,25 +403,46 @@ Resources:
           WS: !Sub 'https://${Socket}.execute-api.${AWS::Region}.amazonaws.com/live'
           USER_POOL: !Ref Pool
           CLIENT_ID: !Ref Client
-          GUEST_MODE: 'true'
+          GUEST_MODE: !Ref GuestMode
+          PUBLIC_VOLUNTEER_SIGNUP: !Ref PublicVolunteerSignup
+          PUBLIC_SCOPE: !Ref PublicScope
+          WEATHER_REFRESH_MINUTES: '180'
+          WEATHER_FORECAST_DAYS: '7'
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref Inventory}
-        - DynamoDBStreamReadPolicy: {TableName: !Ref Inventory, StreamName: !Select [3, !Split ['/', !GetAtt Inventory.StreamArn]]}
-        - S3WritePolicy: {BucketName: !Ref Photos}
-        - S3ReadPolicy: {BucketName: !Ref Photos}
-        - SQSSendMessagePolicy: {QueueName: !GetAtt Escalations.QueueName}
-        - SQSPollerPolicy: {QueueName: !GetAtt Escalations.QueueName}
-        - SNSPublishMessagePolicy: {TopicName: !GetAtt Alerts.TopicName}
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Inventory
+        - DynamoDBStreamReadPolicy:
+            TableName: !Ref Inventory
+            StreamName: !Select [3, !Split ['/', !GetAtt Inventory.StreamArn]]
+        - S3WritePolicy:
+            BucketName: !Ref Photos
+        - S3ReadPolicy:
+            BucketName: !Ref Photos
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt Escalations.QueueName
+        - SQSPollerPolicy:
+            QueueName: !GetAtt Escalations.QueueName
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt Alerts.TopicName
         - Statement:
             - Effect: Allow
               Action: execute-api:ManageConnections
               Resource: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Socket}/live/POST/@connections/*'
+            - Effect: Allow
+              Action: s3:DeleteObject
+              Resource: !Sub '${Photos.Arn}/raw/*'
             - Effect: Allow
               Action:
                 - cognito-idp:AdminGetUser
                 - cognito-idp:AdminCreateUser
                 - cognito-idp:AdminSetUserPassword
                 - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
+                - cognito-idp:AdminListGroupsForUser
+                - cognito-idp:AdminDisableUser
+                - cognito-idp:AdminEnableUser
+                - cognito-idp:AdminUserGlobalSignOut
+                - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminInitiateAuth
               Resource: !GetAtt Pool.Arn
       Events:
@@ -165,12 +462,34 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
+        InvitationPreview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/invitations/preview
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        InvitationAccept:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/invitations/accept
+            Method: POST
+            Auth:
+              Authorizer: NONE
         ApiGet:
           Type: HttpApi
-          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: GET}
+          Properties:
+            ApiId: !Ref Http
+            Path: '/api/{proxy+}'
+            Method: GET
         ApiPost:
           Type: HttpApi
-          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: POST}
+          Properties:
+            ApiId: !Ref Http
+            Path: '/api/{proxy+}'
+            Method: POST
         Stream:
           Type: DynamoDB
           Properties:
@@ -178,49 +497,95 @@ Resources:
             StartingPosition: LATEST
             MaximumRetryAttempts: 3
             BatchSize: 20
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
         Queue:
           Type: SQS
-          Properties: {Queue: !GetAtt Escalations.Arn}
+          Properties:
+            Queue: !GetAtt Escalations.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
         expiryTimer:
           Type: Schedule
-          Properties: {Schedule: 'rate(5 minutes)', Input: '{"job":"expiry"}'}
+          Properties:
+            Schedule: 'rate(5 minutes)'
+            Input: '{"job":"expiry"}'
         auditTimer:
           Type: Schedule
-          Properties: {Schedule: 'rate(15 minutes)', Input: '{"job":"audit"}'}
+          Properties:
+            Schedule: 'rate(15 minutes)'
+            Input: '{"job":"audit"}'
         weatherTimer:
           Type: Schedule
-          Properties: {Schedule: 'rate(60 minutes)', Input: '{"job":"weather"}'}
+          Properties:
+            Schedule: 'rate(60 minutes)'
+            Input: '{"job":"weather"}'
+
   SocketIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
       ApiId: !Ref Socket
       IntegrationType: AWS_PROXY
       IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${App.Arn}/invocations'
+
   Connect:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref Socket
       RouteKey: '$connect'
       Target: !Sub 'integrations/${SocketIntegration}'
+
+  Disconnect:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Socket
+      RouteKey: '$disconnect'
+      Target: !Sub 'integrations/${SocketIntegration}'
+
   Permission:
     Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows only this stack's WebSocket API in the same account to invoke App
+        must:
+          - Keep both SourceArn and SourceAccount conditions to prevent confused-deputy invokes
     Properties:
       Action: lambda:InvokeFunction
       FunctionName: !Ref App
       Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
       SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Socket}/*'
+
   Live:
     Type: AWS::ApiGatewayV2::Stage
-    DependsOn: Connect
-    Properties: {ApiId: !Ref Socket, StageName: live, AutoDeploy: true}
+    DependsOn:
+      - Connect
+      - Disconnect
+    Properties:
+      ApiId: !Ref Socket
+      StageName: live
+      AutoDeploy: true
+
 Outputs:
   ApiUrl:
+    Description: Base HTTPS URL for the Blanket Run HTTP API.
     Value: !Sub 'https://${Http}.execute-api.${AWS::Region}.amazonaws.com'
   WebSocket:
+    Description: WebSocket live update endpoint URL.
     Value: !Sub 'wss://${Socket}.execute-api.${AWS::Region}.amazonaws.com/live'
   UserPool:
+    Description: Cognito User Pool ID for authentication and group-based RBAC.
     Value: !Ref Pool
   ClientId:
+    Description: Cognito User Pool App Client ID.
     Value: !Ref Client
   AlertTopic:
+    Description: SNS topic ARN for inventory audit and dead-letter alarms.
     Value: !Ref Alerts
+  PhotoBucket:
+    Description: S3 bucket name for raw and re-encoded delivery/lot photos.
+    Value: !Ref Photos
+  InventoryTable:
+    Description: DynamoDB single-table name storing operational state and metadata.
+    Value: !Ref Inventory

@@ -8,6 +8,7 @@
     "build": "tsc && vite build && npm run bundle",
     "bundle": "esbuild backend/src/aws.ts --bundle --platform=node --target=node24 --outfile=backend/dist/index.js && node scripts/package.mjs",
     "typecheck": "tsc",
+    "check:lines": "node scripts/check-line-counts.mjs",
     "test:ui": "playwright test"
   },
   "repository": {
