@@ -76,8 +76,17 @@ export async function api(
     });
   return data;
 }
-export const cache = () =>
-  url + ":" + (local ? username : token.split(".")[1]?.slice(-40));
+function tokenSub(jwt: string) {
+  try {
+    const part = jwt.split(".")[1];
+    if (!part) return "anon";
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    return String(JSON.parse(json).sub || "anon");
+  } catch {
+    return "anon";
+  }
+}
+export const cache = () => url + ":" + (local ? username : tokenSub(token));
 type Entry = { body: Action; key: string };
 export const queue = (): Promise<Entry[]> =>
   get(cache() + "out").then((x) => x || []);
@@ -88,15 +97,25 @@ export const remove = (key: string) =>
 export const save = (b: Board) => set(cache(), b);
 export const saved = () => get<Board>(cache());
 export async function upload(file: File) {
+  if (!file.type.startsWith("image/"))
+    throw Error("Please select an image file");
   if (file.size > 5242880) throw Error("Image must be under 5 MB");
   const canvas = document.createElement("canvas"),
     img = await createImageBitmap(file);
-  const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
-  canvas.width = img.width * scale;
-  canvas.height = img.height * scale;
-  canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob>((resolve) =>
-    canvas.toBlob((b) => resolve(b!), "image/jpeg", 0.82),
+  try {
+    const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  } finally {
+    img.close?.();
+  }
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(Error("Could not encode image"))),
+      "image/jpeg",
+      0.82,
+    ),
   );
   const r = await api("/api/uploads/presign", { size: blob.size });
   const put = await fetch(r.url, {

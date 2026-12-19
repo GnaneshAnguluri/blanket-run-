@@ -167,10 +167,14 @@ async function stream(records: any[]) {
         }),
       );
     }
+    const alert = row.data?.M?.alert?.N;
+    const prevAlert = r.dynamodb.OldImage?.data?.M?.alert?.N;
     if (
       row.field?.S === "claims" &&
-      Number(row.data.M.surplus.N) > 0 &&
-      !row.data.M.ack?.BOOL
+      Number(row.data?.M?.surplus?.N || 0) > 0 &&
+      !row.data?.M?.ack?.BOOL &&
+      alert &&
+      alert !== prevAlert
     ) {
       await sqs.send(
         new SendMessageCommand({
@@ -179,7 +183,7 @@ async function stream(records: any[]) {
           MessageBody: JSON.stringify({
             scope,
             claim: row.data.M.id.S,
-            alert: row.data.M.alert.N,
+            alert,
           }),
         }),
       );
@@ -208,7 +212,7 @@ async function scheduled(job: string) {
         if (forecast.ok) {
           const data = (await forecast.json()) as any;
           const low = data.daily.temperature_2m_min[0];
-          if (Number.isFinite(low))
+          if (Number.isFinite(low) && low !== s.low)
             await request(
               db,
               { scope, id: "Forecast", role: "system" },
@@ -278,18 +282,19 @@ export async function handler(event: any) {
       jwt.token_use !== "id"
     )
       throw new Problem("Missing organization or city", 403);
-    const scope = org + "#" + city,
-      role = String(jwt["cognito:groups"])
+    const scope = org + "#" + city;
+    const groups = new Set(
+      String(jwt["cognito:groups"] || "")
         .split(/[^a-z_]+/)
-        .find((x) =>
-          [
-            "admin",
-            "coordinator",
-            "point_manager",
-            "shelter_staff",
-            "volunteer",
-          ].includes(x),
-        );
+        .filter(Boolean),
+    );
+    const role = [
+      "admin",
+      "coordinator",
+      "point_manager",
+      "shelter_staff",
+      "volunteer",
+    ].find((x) => groups.has(x));
     if (!role) throw new Problem("No assigned group", 403);
     const p: Person = {
       scope,
@@ -364,10 +369,15 @@ export async function handler(event: any) {
         object.ContentLength > 5242880
       )
         throw new Problem("Invalid image", 422);
-      const image = jpeg.decode(await object.Body.transformToByteArray(), {
-        maxResolutionInMP: 3,
-        maxMemoryUsageInMB: 128,
-      });
+      let image;
+      try {
+        image = jpeg.decode(await object.Body.transformToByteArray(), {
+          maxResolutionInMP: 3,
+          maxMemoryUsageInMB: 128,
+        });
+      } catch {
+        throw new Problem("Invalid JPEG image", 422);
+      }
       const safe = jpeg.encode(
         { data: image.data, width: image.width, height: image.height },
         82,
@@ -383,13 +393,6 @@ export async function handler(event: any) {
       );
     }
 
-    if (body?.op === "site" && ["admin", "coordinator"].includes(role))
-      await ddb.send(
-        new PutCommand({
-          TableName,
-          Item: { ...key("tenants", scope), scope },
-        }),
-      );
     const out = await request(
       db,
       p,
@@ -397,6 +400,17 @@ export async function handler(event: any) {
       body,
       event.headers?.["idempotency-key"],
     );
+    if (
+      body?.op === "site" &&
+      out.status < 300 &&
+      ["admin", "coordinator"].includes(role)
+    )
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: { ...key("tenants", scope), scope },
+        }),
+      );
     return reply(out.status, out);
   } catch (e) {
     if (e instanceof Problem) return reply(e.status, { message: e.message });

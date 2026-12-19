@@ -452,7 +452,7 @@ function App() {
   const candidates = matches(s, user),
     vehicle = mode(s, user),
     used = load(s, user);
-  const locationName = (id: string) => site(s, id).name;
+  const locationName = (id: string) => site(s, id)?.name || id;
   const chip = (x: string) => (
     <span className={"chip " + x.split(" ")[0]}>{x}</span>
   );
@@ -1171,8 +1171,24 @@ function App() {
                   />
                   {["name", "ward", "lat", "lng"].map((x) => (
                     <label key={x}>
-                      {x}
-                      <input name={x} required />
+                      {x === "lat"
+                        ? "Latitude"
+                        : x === "lng"
+                          ? "Longitude"
+                          : x[0].toUpperCase() + x.slice(1)}
+                      <input
+                        name={x}
+                        type={x === "lat" || x === "lng" ? "number" : "text"}
+                        step={x === "lat" || x === "lng" ? "any" : undefined}
+                        placeholder={
+                          x === "lat"
+                            ? "28.55"
+                            : x === "lng"
+                              ? "77.22"
+                              : undefined
+                        }
+                        required
+                      />
                     </label>
                   ))}
                   <button className="primary">Save site</button>

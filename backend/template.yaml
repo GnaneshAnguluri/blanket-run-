@@ -58,6 +58,7 @@ Resources:
           - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
       LifecycleConfiguration:
         Rules:
+          - {Id: ExpireRawUploads, Status: Enabled, Prefix: raw/, ExpirationInDays: 1}
           - {Id: ExpirePhotos, Status: Enabled, ExpirationInDays: 30}
       CorsConfiguration:
         CorsRules:
