@@ -1,0 +1,406 @@
+import jpeg from "jpeg-js";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  DeleteCommand,
+} from "@aws-sdk/lib-dynamodb";
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
+import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
+import {
+  ApiGatewayManagementApiClient,
+  PostToConnectionCommand,
+} from "@aws-sdk/client-apigatewaymanagementapi";
+import { type State, type Person, audit } from "../../packages/shared";
+import { seed, Problem } from "./domain";
+import { type DB, type Receipt, request, sweep } from "./service";
+const env = process.env,
+  TableName = env.TABLE!,
+  Bucket = env.BUCKET!;
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+  marshallOptions: { removeUndefinedValues: true },
+});
+const s3 = new S3Client({}),
+  sns = new SNSClient({}),
+  sqs = new SQSClient({});
+const ttl = (sec: number) => Math.floor(Date.now() / 1000) + sec;
+const key = (pk: string, sk: string) => ({ pk, sk });
+async function rows(pk: string) {
+  const items: Record<string, any>[] = [];
+  let cursor: Record<string, any> | undefined;
+  do {
+    const result = await ddb.send(
+      new QueryCommand({
+        TableName,
+        ConsistentRead: true,
+        KeyConditionExpression: "pk = :p",
+        ExpressionAttributeValues: { ":p": pk },
+        ExclusiveStartKey: cursor,
+      }),
+    );
+    items.push(...(result.Items || []));
+    cursor = result.LastEvaluatedKey;
+  } while (cursor);
+  return items;
+}
+const fields = [
+  "sites",
+  "lots",
+  "needs",
+  "profiles",
+  "claims",
+  "events",
+] as const;
+const db: DB = {
+  async read(scope) {
+    const s = seed(scope, false);
+    const meta = await ddb.send(
+      new GetCommand({
+        TableName,
+        Key: key(scope, "meta"),
+        ConsistentRead: true,
+      }),
+    );
+    if (!meta.Item) return s;
+    s.version = meta.Item.version;
+    s.low = meta.Item.low;
+    const records = await rows(scope);
+    if (records.find((x) => x.sk === "meta")?.version !== s.version)
+      throw new Problem("Board updated. Retry.");
+    for (const f of fields)
+      (s[f] as unknown[]) = records
+        .filter((x) => x.field === f)
+        .map((x) => x.data);
+    s.events.sort((a, b) => b.time - a.time);
+    return s;
+  },
+  async receipt(scope, k) {
+    return (
+      await ddb.send(
+        new GetCommand({
+          TableName,
+          Key: key("receipt#" + scope, k),
+          ConsistentRead: true,
+        }),
+      )
+    ).Item?.receipt as Receipt | undefined;
+  },
+  async write(old, s, k, receipt) {
+    const tx: NonNullable<
+      ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
+    > = [
+      {
+        Put: {
+          TableName,
+          Item: { ...key(s.scope, "meta"), version: s.version, low: s.low },
+          ConditionExpression: "attribute_not_exists(pk) OR #v = :v",
+          ExpressionAttributeNames: { "#v": "version" },
+          ExpressionAttributeValues: { ":v": old.version },
+        },
+      },
+      {
+        Put: {
+          TableName,
+          Item: { ...key("receipt#" + s.scope, k), receipt, ttl: ttl(86400) },
+          ConditionExpression: "attribute_not_exists(pk)",
+        },
+      },
+    ];
+    for (const field of fields) {
+      const prev = new Map(old[field].map((x) => [x.id, JSON.stringify(x)]));
+      for (const data of s[field])
+        if (prev.get(data.id) !== JSON.stringify(data))
+          tx.push({
+            Put: {
+              TableName,
+              Item: { ...key(s.scope, field + "#" + data.id), data, field },
+            },
+          });
+    }
+    if (tx.length > 100)
+      throw new Problem("Too many changed records for one transaction", 422);
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
+    } catch (e: any) {
+      if (e.name === "TransactionCanceledException")
+        throw new Problem("Concurrent update. Refresh before trying again.");
+      throw e;
+    }
+  },
+};
+async function notify(message: string) {
+  await sns.send(new PublishCommand({ TopicArn: env.TOPIC, Message: message }));
+}
+async function stream(records: any[]) {
+  const ws = new ApiGatewayManagementApiClient({ endpoint: env.WS });
+  for (const r of records) {
+    const row = r.dynamodb.NewImage;
+    if (!row) continue;
+    const scope = row.pk.S;
+    if (row.sk.S === "meta") {
+      const clients = await rows("socket#" + scope);
+      await Promise.all(
+        clients.map(async (x) => {
+          try {
+            await ws.send(
+              new PostToConnectionCommand({
+                ConnectionId: x.sk,
+                Data: Buffer.from(JSON.stringify({ version: row.version.N })),
+              }),
+            );
+          } catch (e: any) {
+            if (e.$metadata?.httpStatusCode === 410)
+              await ddb.send(
+                new DeleteCommand({ TableName, Key: key(x.pk, x.sk) }),
+              );
+            else throw e;
+          }
+        }),
+      );
+    }
+    if (
+      row.field?.S === "claims" &&
+      Number(row.data.M.surplus.N) > 0 &&
+      !row.data.M.ack?.BOOL
+    ) {
+      await sqs.send(
+        new SendMessageCommand({
+          QueueUrl: env.QUEUE,
+          DelaySeconds: 300,
+          MessageBody: JSON.stringify({
+            scope,
+            claim: row.data.M.id.S,
+            alert: row.data.M.alert.N,
+          }),
+        }),
+      );
+    }
+  }
+}
+async function scheduled(job: string) {
+  for (const { scope } of await rows("tenants")) {
+    if (job === "expiry") await sweep(db, scope);
+    else {
+      const s = await db.read(scope);
+      if (job === "audit") {
+        const errors = audit(s);
+        console.log(JSON.stringify({ scope, violations: errors.length }));
+        if (errors.length)
+          await notify(scope + " inventory check failed: " + errors.join(", "));
+      } else if (job === "weather" && s.sites.length) {
+        const { lat, lng } = s.sites[0];
+        const forecast = await fetch(
+          "https://api.open-meteo.com/v1/forecast?latitude=" +
+            lat +
+            "&longitude=" +
+            lng +
+            "&daily=temperature_2m_min&timezone=auto&forecast_days=1",
+        );
+        if (forecast.ok) {
+          const data = (await forecast.json()) as any;
+          const low = data.daily.temperature_2m_min[0];
+          if (Number.isFinite(low))
+            await request(
+              db,
+              { scope, id: "Forecast", role: "system" },
+              "/api/action",
+              { op: "weather", low, version: s.version },
+              crypto.randomUUID(),
+            );
+        }
+      }
+    }
+  }
+}
+export async function handler(event: any) {
+  if (event.job) return scheduled(event.job);
+  if (event.Records?.[0]?.eventSource === "aws:dynamodb")
+    return stream(event.Records);
+  if (event.Records) {
+    for (const r of event.Records) {
+      const { scope, claim, alert } = JSON.parse(r.body);
+      const c = (await db.read(scope)).claims.find((x) => x.id === claim);
+      if (c?.surplus && !c.ack && String(c.alert) === alert)
+        await notify(scope + " · Run " + claim + " needs redirection");
+    }
+    return;
+  }
+  const reply = (statusCode: number, data: unknown) => ({
+    statusCode,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    },
+    body: JSON.stringify(data),
+  });
+  try {
+    const ctx = event.requestContext;
+    if (ctx.connectionId) {
+      if (ctx.routeKey === "$connect") {
+        const ticket = event.queryStringParameters?.ticket;
+        if (!ticket) return reply(403, {});
+        const { Attributes: a } = await ddb.send(
+          new DeleteCommand({
+            TableName,
+            Key: key("tickets", ticket),
+            ReturnValues: "ALL_OLD",
+          }),
+        );
+        if (!a || a.ttl < ttl(0)) return reply(403, {});
+        await ddb.send(
+          new PutCommand({
+            TableName,
+            Item: {
+              ...key("socket#" + a.scope, ctx.connectionId),
+              ttl: ttl(7200),
+            },
+          }),
+        );
+      }
+      return reply(200, {});
+    }
+    const jwt = ctx.authorizer?.jwt?.claims;
+    const org = jwt?.["custom:orgId"],
+      city = jwt?.["custom:cityCode"];
+    if (
+      ![org, city].every(
+        (v) => typeof v === "string" && /^[\w-]{1,60}$/.test(v),
+      ) ||
+      jwt.token_use !== "id"
+    )
+      throw new Problem("Missing organization or city", 403);
+    const scope = org + "#" + city,
+      role = String(jwt["cognito:groups"])
+        .split(/[^a-z_]+/)
+        .find((x) =>
+          [
+            "admin",
+            "coordinator",
+            "point_manager",
+            "shelter_staff",
+            "volunteer",
+          ].includes(x),
+        );
+    if (!role) throw new Problem("No assigned group", 403);
+    const p: Person = {
+      scope,
+      id: jwt["cognito:username"] || jwt.sub,
+      role,
+      site: jwt["custom:site"],
+    };
+    const path = event.rawPath,
+      body = event.body ? JSON.parse(event.body) : undefined;
+    if (path === "/api/socket") {
+      const ticket = crypto.randomUUID();
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: { ...key("tickets", ticket), ttl: ttl(60), scope },
+        }),
+      );
+      return reply(200, { ticket });
+    }
+    if (path === "/api/uploads/presign") {
+      if (!Number.isInteger(body?.size) || body.size < 1 || body.size > 5242880)
+        throw new Problem("Invalid image size", 422);
+      const Key =
+        "raw/" +
+        org +
+        "/" +
+        city +
+        "/" +
+        jwt.sub +
+        "/" +
+        crypto.randomUUID() +
+        ".jpg";
+      return reply(200, {
+        key: Key,
+        url: await getSignedUrl(
+          s3,
+          new PutObjectCommand({
+            Bucket,
+            Key,
+            ContentType: "image/jpeg",
+            ContentLength: body.size,
+          }),
+          {
+            expiresIn: 300,
+            signableHeaders: new Set(["content-type", "content-length"]),
+          },
+        ),
+      });
+    }
+
+    if (path === "/api/uploads/view") {
+      const Key = body?.key;
+      if (
+        typeof Key !== "string" ||
+        !Key.startsWith("clean/" + org + "/" + city + "/")
+      )
+        throw new Problem("Unknown photo", 403);
+      return reply(200, {
+        url: await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key }), {
+          expiresIn: 900,
+        }),
+      });
+    }
+    if (body?.photo) {
+      const Key = String(body.photo);
+      if (!Key.startsWith("raw/" + org + "/" + city + "/" + jwt.sub + "/"))
+        throw new Problem("Wrong upload owner", 403);
+      const object = await s3.send(new GetObjectCommand({ Bucket, Key }));
+      if (
+        !object.Body ||
+        !object.ContentLength ||
+        object.ContentLength > 5242880
+      )
+        throw new Problem("Invalid image", 422);
+      const image = jpeg.decode(await object.Body.transformToByteArray(), {
+        maxResolutionInMP: 3,
+        maxMemoryUsageInMB: 128,
+      });
+      const safe = jpeg.encode(
+        { data: image.data, width: image.width, height: image.height },
+        82,
+      );
+      body.photo = Key.replace(/^raw\//, "clean/");
+      await s3.send(
+        new PutObjectCommand({
+          Bucket,
+          Key: body.photo,
+          ContentType: "image/jpeg",
+          Body: safe.data,
+        }),
+      );
+    }
+
+    if (body?.op === "site" && ["admin", "coordinator"].includes(role))
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: { ...key("tenants", scope), scope },
+        }),
+      );
+    const out = await request(
+      db,
+      p,
+      path,
+      body,
+      event.headers?.["idempotency-key"],
+    );
+    return reply(out.status, out);
+  } catch (e) {
+    if (e instanceof Problem) return reply(e.status, { message: e.message });
+    console.error(e instanceof Error ? e.name : "Unknown error");
+    return reply(500, { message: "Service unavailable. Retry shortly." });
+  }
+}
