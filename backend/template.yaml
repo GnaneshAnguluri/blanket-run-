@@ -18,7 +18,7 @@ Resources:
     Properties:
       UserPoolId: !Ref Pool
       GenerateSecret: false
-      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH, ALLOW_ADMIN_USER_PASSWORD_AUTH]
       ReadAttributes: [email, 'custom:orgId', 'custom:cityCode', 'custom:site']
       WriteAttributes: [email]
   Groupadmin:
@@ -125,6 +125,9 @@ Resources:
           QUEUE: !Ref Escalations
           TOPIC: !Ref Alerts
           WS: !Sub 'https://${Socket}.execute-api.${AWS::Region}.amazonaws.com/live'
+          USER_POOL: !Ref Pool
+          CLIENT_ID: !Ref Client
+          GUEST_MODE: 'true'
       Policies:
         - DynamoDBCrudPolicy: {TableName: !Ref Inventory}
         - DynamoDBStreamReadPolicy: {TableName: !Ref Inventory, StreamName: !Select [3, !Split ['/', !GetAtt Inventory.StreamArn]]}
@@ -137,7 +140,23 @@ Resources:
             - Effect: Allow
               Action: execute-api:ManageConnections
               Resource: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Socket}/live/POST/@connections/*'
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminGetUser
+                - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminSetUserPassword
+                - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminInitiateAuth
+              Resource: !GetAtt Pool.Arn
       Events:
+        Guest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/guest
+            Method: POST
+            Auth:
+              Authorizer: NONE
         Api:
           Type: HttpApi
           Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: ANY}

@@ -5,6 +5,35 @@ export const url = env.VITE_API_URL?.replace(/\/$/, "") || "";
 export const local = !url && env.DEV;
 export const username = sessionStorage.user || "Karthik";
 let token = "";
+function tokenPayload(jwt: string): Record<string, any> | undefined {
+  try {
+    const part = jwt.split(".")[1];
+    if (!part) return undefined;
+    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+  } catch {
+    return undefined;
+  }
+}
+function activeGuestToken() {
+  const saved = sessionStorage.guestToken || "";
+  const exp = Number(tokenPayload(saved)?.exp || 0);
+  if (saved && exp > Math.floor(Date.now() / 1000) + 60) return saved;
+  delete sessionStorage.guestToken;
+  return "";
+}
+export const isGuest = () => !local && !!activeGuestToken();
+export async function guestLogin() {
+  if (!url) throw Error("API URL not configured");
+  const res = await fetch(url + "/api/guest", {
+    method: "POST",
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.idToken)
+    throw Error(data.message || "Guest demo unavailable");
+  sessionStorage.guestToken = data.idToken;
+  token = data.idToken;
+}
 export async function login(
   name: string,
   password: string,
@@ -26,6 +55,7 @@ export async function login(
   });
   const auth = await import("aws-amplify/auth");
   if (name) {
+    delete sessionStorage.guestToken;
     const r = await auth.signIn({ username: name, password });
     if (
       r.nextStep.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED"
@@ -33,12 +63,22 @@ export async function login(
       if (!newPassword) throw Error("Enter a permanent password too");
       await auth.confirmSignIn({ challengeResponse: newPassword });
     }
+  } else {
+    const guest = activeGuestToken();
+    if (guest) {
+      token = guest;
+      return;
+    }
   }
   token = (await auth.fetchAuthSession()).tokens?.idToken?.toString() || "";
   if (!token) throw Error("Please sign in");
 }
 export async function logout() {
-  if (!local) await (await import("aws-amplify/auth")).signOut();
+  const wasGuest = isGuest();
+  delete sessionStorage.guestToken;
+  token = "";
+  if (!local && !wasGuest)
+    await (await import("aws-amplify/auth")).signOut();
   location.href = "/login";
 }
 export type Action = Record<string, unknown> & { op: string; version: number };
@@ -53,9 +93,11 @@ export async function api(
   if (!local && !url) throw Error("Set VITE_API_URL or run npm run dev");
   if (!local)
     token =
+      activeGuestToken() ||
       (
         await (await import("aws-amplify/auth")).fetchAuthSession()
-      ).tokens?.idToken?.toString() || "";
+      ).tokens?.idToken?.toString() ||
+      "";
   const res = await fetch(url + path, {
     method: body ? "POST" : "GET",
     headers: {
@@ -77,14 +119,7 @@ export async function api(
   return data;
 }
 function tokenSub(jwt: string) {
-  try {
-    const part = jwt.split(".")[1];
-    if (!part) return "anon";
-    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-    return String(JSON.parse(json).sub || "anon");
-  } catch {
-    return "anon";
-  }
+  return String(tokenPayload(jwt)?.sub || "anon");
 }
 export const cache = () => url + ":" + (local ? username : tokenSub(token));
 type Entry = { body: Action; key: string };

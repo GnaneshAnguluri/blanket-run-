@@ -51,6 +51,8 @@ import {
   api,
   local,
   login,
+  guestLogin,
+  isGuest,
   logout,
   username,
   type Board,
@@ -422,6 +424,29 @@ function App() {
               Open workspace <ArrowRight />
             </button>
           </form>
+          {!local && (
+            <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    notify("Starting guest sandbox…");
+                    await guestLogin();
+                    history.replaceState({}, "", "/");
+                    ready(true);
+                    notify("");
+                  } catch (e: any) {
+                    notify(e.message);
+                  }
+                }}
+              >
+                Try Guest Demo <ArrowRight />
+              </button>
+              <small style={{ textAlign: "center" }}>
+                Live AWS sandbox (pre-seeded Delhi data · no sign-in needed)
+              </small>
+            </div>
+          )}
         </article>
         {toast}
       </main>
@@ -557,9 +582,8 @@ function App() {
               <button onClick={() => submit("rotate", { need: n.id })}>
                 Rotate PIN
               </button>
-              {local && n.id.startsWith("N") && (
-                <small>Original demo PIN 2468</small>
-              )}
+              {(local || p.scope === "demo#south_delhi") &&
+                n.id.startsWith("N") && <small>Demo PIN 2468</small>}
             </div>
           </>
         )}
@@ -811,7 +835,7 @@ function App() {
             <strong>{user[0]}</strong>
             <div>
               <b>{user.slice(0, 15)}</b>
-              <small>{local ? "Local demo" : p.role}</small>
+              <small>{local ? "Local demo" : isGuest() ? "Guest sandbox" : p.role}</small>
             </div>
           </div>
         </footer>

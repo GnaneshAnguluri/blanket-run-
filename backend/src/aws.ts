@@ -20,6 +20,14 @@ import {
   ApiGatewayManagementApiClient,
   PostToConnectionCommand,
 } from "@aws-sdk/client-apigatewaymanagementapi";
+import {
+  CognitoIdentityProviderClient,
+  AdminGetUserCommand,
+  AdminCreateUserCommand,
+  AdminSetUserPasswordCommand,
+  AdminAddUserToGroupCommand,
+  AdminInitiateAuthCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
 import { type State, type Person, audit } from "../../packages/shared";
 import { seed, Problem } from "./domain";
 import { type DB, type Receipt, request, sweep } from "./service";
@@ -31,7 +39,141 @@ const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
 });
 const s3 = new S3Client({}),
   sns = new SNSClient({}),
-  sqs = new SQSClient({});
+  sqs = new SQSClient({}),
+  cognito = new CognitoIdentityProviderClient({});
+const GUEST_ORG = "demo",
+  GUEST_CITY = "south_delhi",
+  GUEST_SCOPE = GUEST_ORG + "#" + GUEST_CITY,
+  GUEST_USER = "guest_demo";
+async function guestSession() {
+  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID)
+    throw new Problem("Guest demo disabled", 403);
+  const cfg = await ddb.send(
+    new GetCommand({
+      TableName,
+      Key: key("config", "guest"),
+      ConsistentRead: true,
+    }),
+  );
+  let password = cfg.Item?.password as string | undefined;
+  if (!password) {
+    password =
+      "Br!" +
+      Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
+        "base64url",
+      ) +
+      "9aA";
+    try {
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: { ...key("config", "guest"), password },
+          ConditionExpression: "attribute_not_exists(pk)",
+        }),
+      );
+    } catch (e: any) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+      const again = await ddb.send(
+        new GetCommand({
+          TableName,
+          Key: key("config", "guest"),
+          ConsistentRead: true,
+        }),
+      );
+      password = again.Item?.password as string;
+    }
+  }
+  try {
+    await cognito.send(
+      new AdminGetUserCommand({
+        UserPoolId: env.USER_POOL,
+        Username: GUEST_USER,
+      }),
+    );
+  } catch (e: any) {
+    if (e.name !== "UserNotFoundException") throw e;
+    await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: env.USER_POOL,
+        Username: GUEST_USER,
+        MessageAction: "SUPPRESS",
+        UserAttributes: [
+          { Name: "email", Value: "guest-demo@blanketrun.local" },
+          { Name: "email_verified", Value: "true" },
+          { Name: "custom:orgId", Value: GUEST_ORG },
+          { Name: "custom:cityCode", Value: GUEST_CITY },
+        ],
+      }),
+    );
+    await cognito.send(
+      new AdminSetUserPasswordCommand({
+        UserPoolId: env.USER_POOL,
+        Username: GUEST_USER,
+        Password: password,
+        Permanent: true,
+      }),
+    );
+    await cognito.send(
+      new AdminAddUserToGroupCommand({
+        UserPoolId: env.USER_POOL,
+        Username: GUEST_USER,
+        GroupName: "coordinator",
+      }),
+    );
+  }
+  const existing = await ddb.send(
+    new GetCommand({
+      TableName,
+      Key: key(GUEST_SCOPE, "meta"),
+      ConsistentRead: true,
+    }),
+  );
+  if (!existing.Item) {
+    const initial = seed(GUEST_SCOPE, true);
+    initial.version = 1;
+    const tx: NonNullable<
+      ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
+    > = [
+      {
+        Put: {
+          TableName,
+          Item: { ...key(GUEST_SCOPE, "meta"), version: 1, low: initial.low },
+          ConditionExpression: "attribute_not_exists(pk)",
+        },
+      },
+      {
+        Put: {
+          TableName,
+          Item: { ...key("tenants", GUEST_SCOPE), scope: GUEST_SCOPE },
+        },
+      },
+    ];
+    for (const field of fields)
+      for (const data of initial[field])
+        tx.push({
+          Put: {
+            TableName,
+            Item: { ...key(GUEST_SCOPE, field + "#" + data.id), data, field },
+          },
+        });
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
+    } catch (e: any) {
+      if (e.name !== "TransactionCanceledException") throw e;
+    }
+  }
+  const auth = await cognito.send(
+    new AdminInitiateAuthCommand({
+      UserPoolId: env.USER_POOL,
+      ClientId: env.CLIENT_ID,
+      AuthFlow: "ADMIN_USER_PASSWORD_AUTH",
+      AuthParameters: { USERNAME: GUEST_USER, PASSWORD: password },
+    }),
+  );
+  const idToken = auth.AuthenticationResult?.IdToken;
+  if (!idToken) throw new Problem("Could not start guest session", 500);
+  return { idToken };
+}
 const ttl = (sec: number) => Math.floor(Date.now() / 1000) + sec;
 const key = (pk: string, sk: string) => ({ pk, sk });
 async function rows(pk: string) {
@@ -271,6 +413,12 @@ export async function handler(event: any) {
         );
       }
       return reply(200, {});
+    }
+    if (
+      event.rawPath === "/api/guest" &&
+      ctx.http?.method === "POST"
+    ) {
+      return reply(200, await guestSession());
     }
     const jwt = ctx.authorizer?.jwt?.claims;
     const org = jwt?.["custom:orgId"],
