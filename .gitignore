@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.aws-sam/
+.env*
+!.env.example
+*.local
+*.log
+coverage/
+playwright-report/
+test-results/
+.local/
+samconfig.toml
+*.pem

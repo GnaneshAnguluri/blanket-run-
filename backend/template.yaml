@@ -1,0 +1,195 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+Resources:
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      Schema:
+        - {Name: orgId, AttributeDataType: String, Mutable: true}
+        - {Name: cityCode, AttributeDataType: String, Mutable: true}
+        - {Name: site, AttributeDataType: String, Mutable: true}
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      ReadAttributes: [email, 'custom:orgId', 'custom:cityCode', 'custom:site']
+      WriteAttributes: [email]
+  Groupadmin:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: admin}
+  Groupcoordinator:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: coordinator}
+  Grouppointmanager:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: point_manager}
+  Groupshelterstaff:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: shelter_staff}
+  Groupvolunteer:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {UserPoolId: !Ref Pool, GroupName: volunteer}
+  Inventory:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+      StreamSpecification: {StreamViewType: NEW_AND_OLD_IMAGES}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+  Photos:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: ExpirePhotos, Status: Enabled, ExpirationInDays: 30}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT, GET]
+            AllowedHeaders: ['*']
+            AllowedOrigins: [!Ref AllowedOrigin]
+  Alerts:
+    Type: AWS::SNS::Topic
+  DeadLetters:
+    Type: AWS::SQS::Queue
+  Escalations:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetters.Arn
+        maxReceiveCount: 4
+  Backlog:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - {Name: QueueName, Value: !GetAtt DeadLetters.QueueName}
+      Period: 300
+      EvaluationPeriods: 1
+      Statistic: Maximum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref Alerts]
+  Http:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowHeaders: [authorization, content-type, idempotency-key]
+        AllowMethods: [GET, POST, OPTIONS]
+      DefaultRouteSettings: {ThrottlingBurstLimit: 50, ThrottlingRateLimit: 25}
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}'
+              audience: [!Ref Client]
+  Socket:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: BlanketRunSocket, ProtocolType: WEBSOCKET, RouteSelectionExpression: '$request.body.action'}
+  App:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      CodeUri: dist/
+      MemorySize: 512
+      Timeout: 28
+      Tracing: Active
+      Environment:
+        Variables:
+          TABLE: !Ref Inventory
+          BUCKET: !Ref Photos
+          QUEUE: !Ref Escalations
+          TOPIC: !Ref Alerts
+          WS: !Sub 'https://${Socket}.execute-api.${AWS::Region}.amazonaws.com/live'
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref Inventory}
+        - DynamoDBStreamReadPolicy: {TableName: !Ref Inventory, StreamName: !Select [3, !Split ['/', !GetAtt Inventory.StreamArn]]}
+        - S3WritePolicy: {BucketName: !Ref Photos}
+        - S3ReadPolicy: {BucketName: !Ref Photos}
+        - SQSSendMessagePolicy: {QueueName: !GetAtt Escalations.QueueName}
+        - SQSPollerPolicy: {QueueName: !GetAtt Escalations.QueueName}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt Alerts.TopicName}
+        - Statement:
+            - Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Socket}/live/POST/@connections/*'
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: ANY}
+        Stream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Inventory.StreamArn
+            StartingPosition: LATEST
+            MaximumRetryAttempts: 3
+            BatchSize: 20
+        Queue:
+          Type: SQS
+          Properties: {Queue: !GetAtt Escalations.Arn}
+        expiryTimer:
+          Type: Schedule
+          Properties: {Schedule: 'rate(5 minutes)', Input: '{"job":"expiry"}'}
+        auditTimer:
+          Type: Schedule
+          Properties: {Schedule: 'rate(15 minutes)', Input: '{"job":"audit"}'}
+        weatherTimer:
+          Type: Schedule
+          Properties: {Schedule: 'rate(60 minutes)', Input: '{"job":"weather"}'}
+  SocketIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Socket
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${App.Arn}/invocations'
+  Connect:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Socket
+      RouteKey: '$connect'
+      Target: !Sub 'integrations/${SocketIntegration}'
+  Permission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref App
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Socket}/*'
+  Live:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: Connect
+    Properties: {ApiId: !Ref Socket, StageName: live, AutoDeploy: true}
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${Http}.execute-api.${AWS::Region}.amazonaws.com'
+  WebSocket:
+    Value: !Sub 'wss://${Socket}.execute-api.${AWS::Region}.amazonaws.com/live'
+  UserPool:
+    Value: !Ref Pool
+  ClientId:
+    Value: !Ref Client
+  AlertTopic:
+    Value: !Ref Alerts
