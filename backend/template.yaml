@@ -99,7 +99,6 @@ Resources:
       DefaultRouteSettings: {ThrottlingBurstLimit: 50, ThrottlingRateLimit: 25}
       Auth:
         DefaultAuthorizer: Cognito
-        AddDefaultAuthorizerToCorsPreflight: false
         Authorizers:
           Cognito:
             IdentitySource: '$request.header.Authorization'
@@ -158,9 +157,12 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
-        Api:
+        ApiGet:
           Type: HttpApi
-          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: ANY}
+          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: GET}
+        ApiPost:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: POST}
         Stream:
           Type: DynamoDB
           Properties:
