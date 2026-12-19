@@ -99,6 +99,7 @@ Resources:
       DefaultRouteSettings: {ThrottlingBurstLimit: 50, ThrottlingRateLimit: 25}
       Auth:
         DefaultAuthorizer: Cognito
+        AddDefaultAuthorizerToCorsPreflight: false
         Authorizers:
           Cognito:
             IdentitySource: '$request.header.Authorization'
