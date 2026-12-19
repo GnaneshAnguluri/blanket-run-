@@ -34,6 +34,24 @@ export async function guestLogin() {
   sessionStorage.guestToken = data.idToken;
   token = data.idToken;
 }
+export async function signup(payload: {
+  username: string;
+  email: string;
+  password: string;
+  orgId: string;
+  cityCode: string;
+}) {
+  if (!url) throw Error("API URL not configured");
+  const res = await fetch(url + "/api/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json();
+  if (!res.ok) throw Error(data.message || "Could not create account");
+  return data;
+}
 export async function login(
   name: string,
   password: string,

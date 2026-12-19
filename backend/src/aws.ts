@@ -367,6 +367,100 @@ async function scheduled(job: string) {
     }
   }
 }
+async function signupUser(raw: any) {
+  if (env.GUEST_MODE !== "true" || !env.USER_POOL)
+    throw new Problem("Public signup disabled", 403);
+  const username = String(raw?.username || "").trim();
+  const email = String(raw?.email || "").trim().toLowerCase();
+  const password = String(raw?.password || "");
+  const org = String(raw?.orgId || GUEST_ORG).trim() || GUEST_ORG;
+  const city = String(raw?.cityCode || GUEST_CITY).trim() || GUEST_CITY;
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username))
+    throw new Problem(
+      "Username must be 3–32 characters (letters, digits, . _ -)",
+      422,
+    );
+  if (username === GUEST_USER)
+    throw new Problem("That username is reserved", 422);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    throw new Problem("Enter a valid email address", 422);
+  if (password.length < 8)
+    throw new Problem("Password must be at least 8 characters", 422);
+  if (![org, city].every((v) => /^[\w-]{1,40}$/.test(v)))
+    throw new Problem(
+      "Org and city may only use letters, digits, _ or -",
+      422,
+    );
+  const scope = org + "#" + city;
+  const existingTenant =
+    scope === GUEST_SCOPE ||
+    Boolean(
+      (
+        await ddb.send(
+          new GetCommand({
+            TableName,
+            Key: key("tenants", scope),
+            ConsistentRead: true,
+          }),
+        )
+      ).Item,
+    );
+  const role = existingTenant ? "volunteer" : "coordinator";
+  try {
+    await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: env.USER_POOL,
+        Username: username,
+        MessageAction: "SUPPRESS",
+        UserAttributes: [
+          { Name: "email", Value: email },
+          { Name: "email_verified", Value: "true" },
+          { Name: "custom:orgId", Value: org },
+          { Name: "custom:cityCode", Value: city },
+        ],
+      }),
+    );
+  } catch (e: any) {
+    if (e.name === "UsernameExistsException")
+      throw new Problem("Username is already taken", 409);
+    if (e.name === "InvalidParameterException")
+      throw new Problem(e.message || "Invalid account details", 422);
+    throw e;
+  }
+  try {
+    await cognito.send(
+      new AdminSetUserPasswordCommand({
+        UserPoolId: env.USER_POOL,
+        Username: username,
+        Password: password,
+        Permanent: true,
+      }),
+    );
+    await cognito.send(
+      new AdminAddUserToGroupCommand({
+        UserPoolId: env.USER_POOL,
+        Username: username,
+        GroupName: role,
+      }),
+    );
+    if (!existingTenant)
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: { ...key("tenants", scope), scope },
+          ConditionExpression: "attribute_not_exists(pk)",
+        }),
+      );
+  } catch (e: any) {
+    if (e.name === "InvalidPasswordException")
+      throw new Problem(
+        "Password must include upper, lower, number, and symbol (min 8 chars)",
+        422,
+      );
+    if (e.name !== "ConditionalCheckFailedException") throw e;
+  }
+  return { ok: true, username, role, scope };
+}
 export async function handler(event: any) {
   if (event.job) return scheduled(event.job);
   if (event.Records?.[0]?.eventSource === "aws:dynamodb")
@@ -414,11 +508,12 @@ export async function handler(event: any) {
       }
       return reply(200, {});
     }
-    if (
-      event.rawPath === "/api/guest" &&
-      ctx.http?.method === "POST"
-    ) {
+    if (event.rawPath === "/api/guest" && ctx.http?.method === "POST") {
       return reply(200, await guestSession());
+    }
+    if (event.rawPath === "/api/signup" && ctx.http?.method === "POST") {
+      const signupBody = event.body ? JSON.parse(event.body) : {};
+      return reply(201, await signupUser(signupBody));
     }
     const jwt = ctx.authorizer?.jwt?.claims;
     const org = jwt?.["custom:orgId"],

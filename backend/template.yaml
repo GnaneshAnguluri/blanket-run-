@@ -157,6 +157,14 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
+        Signup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/signup
+            Method: POST
+            Auth:
+              Authorizer: NONE
         ApiGet:
           Type: HttpApi
           Properties: {ApiId: !Ref Http, Path: '/api/{proxy+}', Method: GET}

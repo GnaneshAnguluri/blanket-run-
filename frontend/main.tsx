@@ -51,6 +51,7 @@ import {
   api,
   local,
   login,
+  signup,
   guestLogin,
   isGuest,
   logout,
@@ -221,6 +222,7 @@ function App() {
     [hi, lang] = useState(localStorage.lang === "hi"),
     [menu, toggle] = useState(false),
     [auth, ready] = useState(local && location.pathname !== "/login"),
+    [registering, setRegistering] = useState(false),
     [filter, search] = useState(""),
     [dialog, modal] = useState(""),
     [pending, push] = useState<Awaited<ReturnType<typeof queue>>>([]),
@@ -379,17 +381,35 @@ function App() {
       <main className="login">
         <article>
           {brand}
-          <h1>{local ? "Choose demo profile" : "Sign in"}</h1>
+          <h1>
+            {local
+              ? "Choose demo profile"
+              : registering
+                ? "Create account"
+                : "Sign in"}
+          </h1>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               const f = values(e.currentTarget);
               try {
-                await login(
-                  String(f.user),
-                  String(f.password),
-                  String(f.newpass || ""),
-                );
+                if (!local && registering) {
+                  notify("Creating account…");
+                  await signup({
+                    username: String(f.user || ""),
+                    email: String(f.email || ""),
+                    password: String(f.password || ""),
+                    orgId: String(f.orgId || "demo"),
+                    cityCode: String(f.cityCode || "south_delhi"),
+                  });
+                  await login(String(f.user), String(f.password), "");
+                } else {
+                  await login(
+                    String(f.user),
+                    String(f.password),
+                    String(f.newpass || ""),
+                  );
+                }
                 history.replaceState({}, "", "/");
                 ready(true);
                 notify("");
@@ -404,6 +424,35 @@ function App() {
                 name="user"
                 options={["Karthik", "Mira", "Dev", "Ria"]}
               />
+            ) : registering ? (
+              <>
+                <label>
+                  Username
+                  <input name="user" minLength={3} maxLength={32} required />
+                </label>
+                <label>
+                  Email
+                  <input name="email" type="email" required />
+                </label>
+                <label>
+                  Password
+                  <input name="password" type="password" minLength={8} required />
+                </label>
+                <div className="pair">
+                  <label>
+                    Org ID
+                    <input name="orgId" defaultValue="demo" required />
+                  </label>
+                  <label>
+                    City code
+                    <input name="cityCode" defaultValue="south_delhi" required />
+                  </label>
+                </div>
+                <small>
+                  Joining an existing org gives volunteer access. A brand-new
+                  org creates a coordinator workspace.
+                </small>
+              </>
             ) : (
               <>
                 <label>
@@ -421,11 +470,22 @@ function App() {
               </>
             )}
             <button className="primary">
-              Open workspace <ArrowRight />
+              {registering ? "Create account" : "Open workspace"} <ArrowRight />
             </button>
           </form>
           {!local && (
             <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  notify("");
+                  setRegistering(!registering);
+                }}
+              >
+                {registering
+                  ? "Already have an account? Sign in"
+                  : "New here? Create an account"}
+              </button>
               <button
                 type="button"
                 onClick={async () => {
