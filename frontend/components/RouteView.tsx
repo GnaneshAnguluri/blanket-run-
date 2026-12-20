@@ -13,6 +13,7 @@ import {
   vehicles,
 } from "../../packages/shared";
 import WinterMap, { type MapFilter } from "../Map";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { ActiveRunCard, MatchedLotCard } from "./RouteCards";
 import {
@@ -20,7 +21,6 @@ import {
   EmptyState,
   PhotoButton,
   StatusBadge,
-  formatDateTime,
 } from "./Shared";
 
 export function RouteView({
@@ -28,7 +28,7 @@ export function RouteView({
   person,
   busy,
   submit,
-  t,
+  t: _t,
 }: {
   s: State;
   person: Person;
@@ -36,6 +36,7 @@ export function RouteView({
   submit: SubmitFn;
   t: (a: string, b: string) => string;
 }) {
+  const { t, itemName, statusName, vehicleName, formatLocaleDate } = useI18n();
   const user = person.id;
   const [viewTab, setViewTab] = useState<"stops" | "history">("stops");
   const [mobilePane, setMobilePane] = useState<"list" | "map">("list");
@@ -69,18 +70,18 @@ export function RouteView({
             <h2 className="tabular">
               {t("Vehicle capacity", "वाहन क्षमता")} · {used} / {vehicles[vehicle]}
             </h2>
-            <small>Select your active vehicle to recalculate eligible bundles.</small>
+            <small>{t("Select your active vehicle to recalculate eligible bundles.", "उपयुक्त बंडल पुनः गिनने के लिए अपना सक्रिय वाहन चुनें।")}</small>
           </div>
           <div className="row">
-            <select aria-label="Vehicle" style={{ width: "auto", minWidth: 140 }} value={vehicle} disabled={busy} onChange={(e) => submit("shift", { vehicle: e.target.value })}>
-              {Object.keys(vehicles).map((x) => <option key={x}>{x}</option>)}
+            <select aria-label={t("Vehicle", "वाहन")} style={{ width: "auto", minWidth: 140 }} value={vehicle} disabled={busy} onChange={(e) => submit("shift", { vehicle: e.target.value })}>
+              {Object.keys(vehicles).map((x) => <option key={x} value={x}>{vehicleName(x)}</option>)}
             </select>
-            <div className="tabs view-toggle-mobile" role="tablist" aria-label="Switch list or map">
+            <div className="tabs view-toggle-mobile" role="tablist" aria-label={t("Switch list or map", "सूची या मानचित्र बदलें")}>
               <button type="button" role="tab" aria-selected={mobilePane === "list"} className={mobilePane === "list" ? "tab active" : "tab"} onClick={() => setMobilePane("list")}>
-                <List /> List
+                <List /> {t("List", "सूची")}
               </button>
               <button type="button" role="tab" aria-selected={mobilePane === "map"} className={mobilePane === "map" ? "tab active" : "tab"} onClick={() => setMobilePane("map")}>
-                <MapIcon /> Map
+                <MapIcon /> {t("Map", "मानचित्र")}
               </button>
             </div>
           </div>
@@ -92,13 +93,13 @@ export function RouteView({
 
       <article className={mobilePane === "list" ? "mapbox route-hide-mobile" : "mapbox"}>
         <div className="between">
-          <div className="tabs" role="tablist" aria-label="Map filter">
+          <div className="tabs" role="tablist" aria-label={t("Map filter", "मानचित्र फ़िल्टर")}>
             {(
               [
-                ["all", "All sites"],
-                ["critical", "Critical"],
-                ["hubs", "Hubs"],
-                ["runs", "Active runs"],
+                ["all", t("All sites", "सभी स्थल")],
+                ["critical", statusName("Critical")],
+                ["hubs", t("Hubs", "संग्रह केंद्र")],
+                ["runs", t("Active runs", "सक्रिय फेरे")],
               ] as const
             ).map(([k, lbl]) => (
               <button key={k} type="button" role="tab" aria-selected={mapFilter === k} className={mapFilter === k ? "tab active" : "tab"} onClick={() => setMapFilter(k)}>
@@ -107,10 +108,10 @@ export function RouteView({
             ))}
           </div>
           <div className="map-legend">
-            <span><i className="legend-dot hub" />Hub</span>
-            <span><i className="legend-dot shelter" />Shelter</span>
-            <span><i className="legend-dot critical" />Critical</span>
-            <span><i className="legend-dot surplus" />Surplus</span>
+            <span><i className="legend-dot hub" />{t("Hub", "संग्रह केंद्र")}</span>
+            <span><i className="legend-dot shelter" />{t("Shelter", "आश्रय स्थल")}</span>
+            <span><i className="legend-dot critical" />{statusName("Critical")}</span>
+            <span><i className="legend-dot surplus" />{t("Surplus", "अधिशेष")}</span>
           </div>
         </div>
         <WinterMap s={s} tall filter={mapFilter} onSelectSite={setSelectedSite} />
@@ -119,8 +120,8 @@ export function RouteView({
             <div className="between">
               <b>{selectedSite.name}</b>
               <div className="row">
-                <StatusBadge label={selectedSite.kind === "point" ? "Collection point" : "Shelter"} tone={selectedSite.kind} />
-                <button type="button" className="ghost sm" onClick={() => setSelectedSite(null)}>Dismiss</button>
+                <StatusBadge label={statusName(selectedSite.kind)} tone={selectedSite.kind} />
+                <button type="button" className="ghost sm" onClick={() => setSelectedSite(null)}>{t("Dismiss", "बंद करें")}</button>
               </div>
             </div>
             <small>{selectedSite.ward} · {selectedSite.lat.toFixed(4)}, {selectedSite.lng.toFixed(4)}{selectedSite.address ? ` · ${selectedSite.address}` : ""}</small>
@@ -132,12 +133,12 @@ export function RouteView({
         <article>
           <div className="panel-header">
             <h2>{t("My stops", "मेरे पड़ाव")}</h2>
-            <div className="tabs" role="tablist" aria-label="Route tabs">
+            <div className="tabs" role="tablist" aria-label={t("Route tabs", "मार्ग टैब")}>
               <button type="button" role="tab" aria-selected={viewTab === "stops"} className={viewTab === "stops" ? "tab active" : "tab"} onClick={() => setViewTab("stops")}>
-                Active ({mine.length})
+                {t("Active", "सक्रिय")} ({mine.length})
               </button>
               <button type="button" role="tab" aria-selected={viewTab === "history"} className={viewTab === "history" ? "tab active" : "tab"} onClick={() => setViewTab("history")}>
-                History ({historyClaims.length})
+                {t("History", "इतिहास")} ({historyClaims.length})
               </button>
             </div>
           </div>
@@ -150,7 +151,7 @@ export function RouteView({
                 ))}
               </div>
             ) : (
-              <EmptyState title="No active stops" description="Claim a matched pickup to start a run." />
+              <EmptyState title={t("No active stops", "कोई सक्रिय पड़ाव नहीं")} description={t("Claim a matched pickup to start a run.", "फेरा शुरू करने के लिए एक मेल खाता पिकअप आरक्षित करें।")} />
             )
           ) : historyClaims.length > 0 ? (
             <div className="stack-sm">
@@ -160,30 +161,30 @@ export function RouteView({
                 return (
                   <section className="op-item" key={c.id}>
                     <div className="between">
-                      <b>{c.qty} {l?.item || "items"} -&gt; {n ? locationName(n.site) : c.need}</b>
-                      <StatusBadge label={c.status} />
+                      <b>{c.qty} {l ? itemName(l.item) : t("items", "वस्तुएँ")} -&gt; {n ? locationName(n.site) : c.need}</b>
+                      <StatusBadge label={statusName(c.status)} tone={c.status} />
                     </div>
-                    <small className="tabular">Claim {c.id} · {formatDateTime(c.done ?? c.created)}</small>
+                    <small className="tabular">{t("Claim", "दावा")} {c.id} · {formatLocaleDate(c.done ?? c.created, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small>
                     {c.photo && (
-                      <div className="row"><PhotoButton photoKey={c.photo} title={`Delivery ${c.id}`} /></div>
+                      <div className="row"><PhotoButton photoKey={c.photo} title={`${t("Delivery", "डिलीवरी")} ${c.id}`} /></div>
                     )}
                   </section>
                 );
               })}
             </div>
           ) : (
-            <EmptyState title="No past deliveries yet" />
+            <EmptyState title={t("No past deliveries yet", "अभी तक कोई पिछली डिलीवरी नहीं")} />
           )}
         </article>
 
         <article>
           <div className="panel-header">
             <h2>
-              Matched pickups <span className="count-pill">{candidateLots.length}</span>
+              {t("Matched pickups", "मेल खाते पिकअप")} <span className="count-pill">{candidateLots.length}</span>
             </h2>
           </div>
           {!candidateLots.length ? (
-            <EmptyState title="No matching bundles" description="No whole bundles fit your vehicle and open requests." />
+            <EmptyState title={t("No matching bundles", "कोई मेल खाते बंडल नहीं")} description={t("No whole bundles fit your vehicle and open requests.", "कोई पूरा बंडल आपके वाहन और खुले अनुरोधों में फिट नहीं बैठता।")} />
           ) : (
             <div className="stack-sm">
               {candidateLots.map((l) => (
@@ -196,9 +197,9 @@ export function RouteView({
 
       {returnTarget && (
         <ConfirmDialog
-          title={returnTarget.status === "Reserved" ? "Release reservation" : "Confirm return to point"}
-          description={returnTarget.status === "Reserved" ? "Release this reservation so another volunteer can claim it?" : "Are the items physically back at the collection point?"}
-          confirmLabel={returnTarget.status === "Reserved" ? "Release" : "Confirm return"}
+          title={returnTarget.status === "Reserved" ? t("Release reservation", "आरक्षण मुक्त करें") : t("Confirm return to point", "संग्रह केंद्र पर वापसी की पुष्टि करें")}
+          description={returnTarget.status === "Reserved" ? t("Release this reservation so another volunteer can claim it?", "क्या यह आरक्षण मुक्त करें ताकि दूसरा स्वयंसेवक इसे ले सके?") : t("Are the items physically back at the collection point?", "क्या सामग्री संग्रह केंद्र पर वापस पहुँच गई है?")}
+          confirmLabel={returnTarget.status === "Reserved" ? t("Release", "मुक्त करें") : t("Confirm return", "वापसी की पुष्टि करें")}
           danger
           busy={busy}
           onCancel={() => setReturnTarget(null)}

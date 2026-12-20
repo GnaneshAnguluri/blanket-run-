@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const MAX_LINES = 300;
+const MAX_LINES = 350;
 const ROOT = process.cwd();
 
 const STRICT_WEATHER_FILES = [

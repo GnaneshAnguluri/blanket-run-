@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { type PrincipalRole, type State, active, isActiveLot } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
+import { useI18n } from "../i18n/context";
 import { StatusBadge } from "./Shared";
 import { weatherStatusDescription } from "./ui/labels";
 
@@ -29,6 +30,7 @@ export function DataQualityPanel({
   onNavigate: (key: string) => void;
   role?: PrincipalRole;
 }) {
+  const { t, hi, lang } = useI18n();
   const canOpenSites = role === "admin" || role === "coordinator";
   const canOpenRoute = role === "admin" || role === "coordinator" || role === "volunteer";
   const canOpenIntake = role === "admin" || role === "coordinator" || role === "point_manager";
@@ -40,9 +42,12 @@ export function DataQualityPanel({
         out.push({
           id: `coords-${st.id}`,
           entity: st.name,
-          problem: "Missing or invalid coordinates.",
+          problem: t(
+            "Missing or invalid coordinates.",
+            "निर्देशांक अनुपलब्ध या अमान्य हैं।",
+          ),
           severity: "Critical",
-          actionLabel: canOpenSites ? "Update site" : "",
+          actionLabel: canOpenSites ? t("Update site", "स्थल अद्यतन करें") : "",
           route: "sites",
         });
       }
@@ -50,9 +55,12 @@ export function DataQualityPanel({
         out.push({
           id: `occ-${st.id}`,
           entity: st.name,
-          problem: "Shelter occupancy has not been recorded.",
+          problem: t(
+            "Shelter occupancy has not been recorded.",
+            "आश्रय स्थल की उपस्थिति दर्ज नहीं की गई है।",
+          ),
           severity: "High",
-          actionLabel: canOpenSites ? "Record occupancy" : "",
+          actionLabel: canOpenSites ? t("Record occupancy", "उपस्थिति दर्ज करें") : "",
           route: "sites",
         });
       }
@@ -66,9 +74,10 @@ export function DataQualityPanel({
           problem: weatherStatusDescription(
             v.weather.freshness,
             v.weather.providerStatus,
+            lang,
           ),
           severity: v.weather.freshness === "invalid" ? "Critical" : "High",
-          actionLabel: "Open Weather",
+          actionLabel: t("Open Weather", "मौसम खोलें"),
           route: "weather",
         });
       }
@@ -80,10 +89,13 @@ export function DataQualityPanel({
     if (washCount > 0) {
       out.push({
         id: "lots-wash",
-        entity: `${washCount} ${washCount === 1 ? "lot" : "lots"}`,
-        problem: "Stock awaiting cleaning before dispatch.",
+        entity: hi ? `${washCount} बैच` : `${washCount} ${washCount === 1 ? "lot" : "lots"}`,
+        problem: t(
+          "Stock awaiting cleaning before dispatch.",
+          "वितरण से पहले भंडार धुलाई की प्रतीक्षा में है।",
+        ),
         severity: "Normal",
-        actionLabel: canOpenIntake ? "Review Intake" : "",
+        actionLabel: canOpenIntake ? t("Review Intake", "संग्रह जांचें") : "",
         route: "intake",
       });
     }
@@ -92,29 +104,39 @@ export function DataQualityPanel({
     if (surplusClaims.length > 0) {
       out.push({
         id: "claims-surplus",
-        entity: `${surplusClaims.length} ${surplusClaims.length === 1 ? "run" : "runs"}`,
-        problem: "Surplus items require redirection.",
+        entity: hi
+          ? `${surplusClaims.length} फेरे`
+          : `${surplusClaims.length} ${surplusClaims.length === 1 ? "run" : "runs"}`,
+        problem: t(
+          "Surplus items require redirection.",
+          "अतिरिक्त वस्तुओं को पुनः निर्देशित करना आवश्यक है।",
+        ),
         severity: "Critical",
-        actionLabel: canOpenRoute ? "Open route" : "",
+        actionLabel: canOpenRoute ? t("Open route", "मार्ग खोलें") : "",
         route: "route",
       });
     }
 
     return out;
-  }, [s, weatherSummary, canOpenSites, canOpenRoute, canOpenIntake]);
+  }, [s, weatherSummary, canOpenSites, canOpenRoute, canOpenIntake, hi, lang, t]);
 
   return (
     <article className="stack-sm">
       <div className="between">
         <h2>
-          Data quality &amp; alert centre{" "}
+          {t("Data quality & alert centre", "डेटा गुणवत्ता व अलर्ट केंद्र")}{" "}
           <span className="count-pill">{issues.length}</span>
         </h2>
       </div>
       {issues.length === 0 ? (
         <div className="notice row">
           <CheckCircle2 aria-hidden="true" />
-          <span>No data quality warnings or urgent alerts detected.</span>
+          <span>
+            {t(
+              "No data quality warnings or urgent alerts detected.",
+              "कोई डेटा गुणवत्ता चेतावनी या आवश्यक अलर्ट नहीं मिला।",
+            )}
+          </span>
         </div>
       ) : (
         <div className="stack-sm">

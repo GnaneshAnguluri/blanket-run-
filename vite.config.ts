@@ -8,6 +8,7 @@ import {
   sweep,
 } from "./backend/src/service.ts";
 import { Problem, id as makeId } from "./backend/src/domain.ts";
+import { listPublicCollectionCentres } from "./backend/src/public.ts";
 import { normalizeState, type Person } from "./packages/shared.ts";
 import { OpenMeteoClient } from "./backend/src/weather/client.ts";
 import { MemoryWeatherStore } from "./backend/src/weather/persistence.ts";
@@ -147,6 +148,16 @@ export default defineConfig({
             }
 
             const pathOnly = req.url.split("?")[0];
+            if (pathOnly === "/api/public/centres" && req.method === "GET") {
+              const publicState = await db.read(scope);
+              res.statusCode = 200;
+              res.end(
+                JSON.stringify({
+                  centres: listPublicCollectionCentres(publicState),
+                }),
+              );
+              return;
+            }
             if (pathOnly === "/api/invitations/preview" && req.method === "POST") {
               const info = await previewInvitationByToken(
                 db,

@@ -20,8 +20,9 @@ import {
   sum,
 } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
+import { useI18n } from "../i18n/context";
 import { DataQualityPanel } from "./DataQualityPanel";
-import { EmptyState, MetricSummary, StatusBadge, formatDateTime, plural } from "./Shared";
+import { EmptyState, MetricSummary, StatusBadge, plural } from "./Shared";
 import { fmtClock } from "./weather/WeatherBadge";
 
 export function AdminDashboard({
@@ -33,6 +34,7 @@ export function AdminDashboard({
   weatherSummary: OrgWeatherSummary | null;
   onNavigate: (key: string) => void;
 }) {
+  const { t, hi, formatLocaleDate } = useI18n();
   const activeShelters = s.sites.filter((x) => x.kind === "shelter" && isActiveSite(x));
   const activePoints = s.sites.filter((x) => x.kind === "point" && isActiveSite(x));
   const availableStock = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
@@ -49,30 +51,30 @@ export function AdminDashboard({
       <div className="kpis">
         <MetricSummary
           icon={Building2}
-          label="Active shelters"
+          label={t("Active shelters", "सक्रिय आश्रय स्थल")}
           value={activeShelters.length}
-          sublabel={plural(activePoints.length, "active collection point")}
+          sublabel={hi ? `${activePoints.length} सक्रिय संग्रह केंद्र` : plural(activePoints.length, "active collection centre")}
           tone="primary"
         />
         <MetricSummary
           icon={Package}
-          label="Available stock"
+          label={t("Available stock", "उपलब्ध भंडार")}
           value={availableStock}
-          sublabel="Unallocated clean hub stock"
+          sublabel={t("Unallocated clean hub stock", "संग्रह केंद्र का अनारक्षित स्वच्छ भंडार")}
           tone="success"
         />
         <MetricSummary
           icon={Warehouse}
-          label="Reserved stock"
+          label={t("Reserved stock", "आरक्षित भंडार")}
           value={reservedStock}
-          sublabel="Allocated to active claims"
+          sublabel={t("Allocated to active claims", "सक्रिय दावों के लिए आरक्षित")}
           tone="warning"
         />
         <MetricSummary
           icon={ClipboardList}
-          label="Open requests"
+          label={t("Open requests", "खुले अनुरोध")}
           value={openRequests.length}
-          sublabel={plural(activeClaims.length, "active claim")}
+          sublabel={hi ? `${activeClaims.length} सक्रिय दावे` : plural(activeClaims.length, "active claim")}
           tone="secondary"
         />
       </div>
@@ -82,42 +84,45 @@ export function AdminDashboard({
           <div className="between">
             <h2>
               <CloudSnow aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 6 }} />
-              Organization forecast status
+              {t("Organization forecast status", "संगठन मौसम पूर्वानुमान स्थिति")}
             </h2>
             <button type="button" className="sm" onClick={() => onNavigate("weather")}>
-              Configure weather
+              {t("Configure weather", "मौसम सेटिंग")}
             </button>
           </div>
           {stats ? (
             <>
               <div className="meta-grid">
                 <div>
-                  <small>Updated forecasts</small>
+                  <small>{t("Updated forecasts", "अद्यतन पूर्वानुमान")}</small>
                   <b className="tabular">{stats.fresh} / {stats.total}</b>
                 </div>
                 <div>
-                  <small>Outdated</small>
+                  <small>{t("Outdated", "पुराना")}</small>
                   <b className="tabular">{stats.stale}</b>
                 </div>
                 <div>
-                  <small>Unavailable / invalid</small>
+                  <small>{t("Unavailable / invalid", "अनुपलब्ध / अमान्य")}</small>
                   <b className="tabular">{stats.unavailable + stats.invalid}</b>
                 </div>
                 <div>
-                  <small>Critical / High risk</small>
+                  <small>{t("Critical / High risk", "गंभीर / उच्च जोखिम")}</small>
                   <b className={`tabular${stats.criticalCount > 0 ? " text-danger" : ""}`}>
                     {stats.criticalCount} / {stats.highCount}
                   </b>
                 </div>
               </div>
               <small>
-                Last successful update: {fmtClock(stats.lastRefreshAt)}
+                {t("Last successful update", "अंतिम सफल अद्यतन")}: {fmtClock(stats.lastRefreshAt)}
               </small>
             </>
           ) : (
             <EmptyState
-              title="Weather status unavailable"
-              description="Open Weather intelligence to load or initiate a forecast update."
+              title={t("Weather status unavailable", "मौसम स्थिति अनुपलब्ध")}
+              description={t(
+                "Open Weather intelligence to load or initiate a forecast update.",
+                "पूर्वानुमान लोड करने या अद्यतन शुरू करने के लिए मौसम पृष्ठ खोलें।",
+              )}
             />
           )}
         </article>
@@ -126,44 +131,44 @@ export function AdminDashboard({
           <div className="between">
             <h2>
               <ShieldCheck aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 6 }} />
-              Administration overview
+              {t("Administration overview", "प्रशासन अवलोकन")}
             </h2>
             <button type="button" className="sm" onClick={() => onNavigate("users")}>
-              Manage users
+              {t("Manage users", "उपयोगकर्ता प्रबंधन")}
             </button>
           </div>
           <div className="meta-grid">
             <div>
-              <small>Active accounts</small>
+              <small>{t("Active accounts", "सक्रिय खाते")}</small>
               <b className="tabular">{activeUsers}</b>
             </div>
             <div>
-              <small>Pending invitations</small>
+              <small>{t("Pending invitations", "लंबित आमंत्रण")}</small>
               <b className={`tabular${pendingInvites > 0 ? " text-warning" : ""}`}>
                 {pendingInvites}
               </b>
             </div>
             <div>
-              <small>Active claims</small>
+              <small>{t("Active claims", "सक्रिय दावे")}</small>
               <b className="tabular">{activeClaims.length}</b>
             </div>
             <div>
-              <small>Audit records</small>
+              <small>{t("Audit records", "ऑडिट रिकॉर्ड")}</small>
               <b className="tabular">{s.events.length}</b>
             </div>
           </div>
           <div className="row mt-4">
             <button type="button" className="sm" onClick={() => onNavigate("sites")}>
-              <Building2 /> Manage sites
+              <Building2 /> {t("Manage sites", "स्थल प्रबंधन")}
             </button>
             <button type="button" className="sm" onClick={() => onNavigate("audit")}>
-              <Activity /> View audit log
+              <Activity /> {t("View audit log", "ऑडिट लॉग देखें")}
             </button>
             <button type="button" className="sm ghost" onClick={() => onNavigate("analytics")}>
-              <Truck /> Reports
+              <Truck /> {t("Reports", "रिपोर्ट")}
             </button>
             <button type="button" className="sm ghost" onClick={() => onNavigate("users")}>
-              <Users /> Invitations
+              <Users /> {t("Invitations", "आमंत्रण")}
             </button>
           </div>
         </article>
@@ -179,14 +184,15 @@ export function AdminDashboard({
       <article className="stack-sm">
         <div className="between">
           <h2>
-            Recent system activity <span className="count-pill">{recentEvents.length}</span>
+            {t("Recent system activity", "हाल की सिस्टम गतिविधियाँ")}{" "}
+            <span className="count-pill">{recentEvents.length}</span>
           </h2>
           <button type="button" className="ghost sm" onClick={() => onNavigate("audit")}>
-            Open audit log
+            {t("Open audit log", "ऑडिट लॉग खोलें")}
           </button>
         </div>
         {recentEvents.length === 0 ? (
-          <EmptyState title="No recent activity recorded" />
+          <EmptyState title={t("No recent activity recorded", "हाल की कोई गतिविधि दर्ज नहीं है")} />
         ) : (
           <div className="stack-sm">
             {recentEvents.map((ev) => (
@@ -196,7 +202,14 @@ export function AdminDashboard({
                     <b>{(ev.op ?? "event").replace(/_/g, " ")}</b>
                     <StatusBadge label={ev.category === "security" ? "High" : "Normal"} />
                   </div>
-                  <small className="tabular">{formatDateTime(ev.time)}</small>
+                  <small className="tabular">
+                    {formatLocaleDate(ev.time, {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </small>
                 </div>
                 <small>{ev.user} · {ev.detail}</small>
               </div>

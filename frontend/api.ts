@@ -92,6 +92,35 @@ function publicBase(): string {
   return local ? "" : url;
 }
 
+export type PublicCollectionCentre = {
+  id: string;
+  name: string;
+  ward: string;
+  address?: string;
+  contact?: string;
+  status: "active";
+  lat: number | null;
+  lng: number | null;
+  hasCoordinates: boolean;
+};
+
+export async function fetchPublicCentres(): Promise<PublicCollectionCentre[]> {
+  const res = await fetch(publicBase() + "/api/public/centres", {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await parseJsonResponse(res);
+  if (!res.ok) {
+    throw makeApiError(
+      res.status,
+      String(data.message || "Could not load collection centres"),
+    );
+  }
+  return Array.isArray(data.centres)
+    ? (data.centres as PublicCollectionCentre[])
+    : [];
+}
+
 export async function guestLogin(): Promise<void> {
   if (local || !url) {
     throw makeApiError(undefined, "Guest demo is only available in cloud mode");

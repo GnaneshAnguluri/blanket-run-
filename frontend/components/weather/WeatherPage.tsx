@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import type { Person } from "../../../packages/shared";
 import type { OrgWeatherSummary, WeatherConfig, WeatherRefreshSummary } from "../../../packages/weather-types";
 import { fetchWeather, refreshWeather } from "../../api";
+import { useI18n } from "../../i18n/context";
 import { AdminWeatherPanel } from "./AdminWeatherPanel";
 import { CoordinatorWeatherView } from "./CoordinatorWeatherView";
 import { ShelterWeatherPanel } from "./ShelterWeatherPanel";
@@ -10,6 +11,7 @@ import { NO_FORECAST_MESSAGE } from "../ui/labels";
 import "./weather.css";
 
 export function WeatherPage({ person }: { person: Person }) {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<OrgWeatherSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -29,11 +31,11 @@ export function WeatherPage({ person }: { person: Person }) {
       const res = await fetchWeather();
       setSummary(res.summary);
     } catch (e: any) {
-      setError(e?.message || "Could not load weather intelligence.");
+      setError(e?.message || t("Could not load weather intelligence.", "मौसम जानकारी लोड नहीं हो सकी।"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -46,11 +48,11 @@ export function WeatherPage({ person }: { person: Person }) {
       setRefreshResult(res.refresh);
       setSummary((await fetchWeather()).summary);
     } catch (e: any) {
-      setError(e?.message || "Could not refresh weather forecasts.");
+      setError(e?.message || t("Could not refresh weather forecasts.", "मौसम पूर्वानुमान ताज़ा नहीं हो सके।"));
     } finally {
       setRefreshing(false);
     }
-  }, [isAdmin, refreshing]);
+  }, [isAdmin, refreshing, t]);
 
   const handleConfigSaved = useCallback(async (cfg: WeatherConfig) => {
     setSummary((prev) => (prev ? { ...prev, config: cfg } : prev));
@@ -61,12 +63,14 @@ export function WeatherPage({ person }: { person: Person }) {
 
   return (
     <div className="wx-root">
-      {loading && !summary && <article><p>Loading shelter weather intelligence...</p></article>}
+      {loading && !summary && (
+        <article><p>{t("Loading shelter weather intelligence...", "आश्रय स्थल मौसम जानकारी लोड हो रही है...")}</p></article>
+      )}
       {error && (
         <article className="warning" role="alert">
           <div className="between">
             <span>{error}</span>
-            <button type="button" className="sm" onClick={load}>Retry</button>
+            <button type="button" className="sm" onClick={load}>{t("Retry", "पुनः प्रयास करें")}</button>
           </div>
         </article>
       )}
@@ -102,33 +106,37 @@ export function WeatherPage({ person }: { person: Person }) {
       )}
       {summary && isStaff && (
         summary.shelters.length === 0
-          ? <article><p>No assigned shelters found for your account.</p></article>
+          ? <article><p>{t("No assigned shelters found for your account.", "आपके खाते से जुड़ा कोई आश्रय स्थल नहीं मिला।")}</p></article>
           : summary.shelters.map((view) => <ShelterWeatherPanel key={view.siteId} view={view} />)
       )}
       {summary && isManager && (
         <article className="wx-root">
-          <h2>Operational cold-risk & Blanket needs</h2>
+          <h2>{t("Operational cold-risk & Blanket needs", "संचालन शीत-जोखिम और कंबल आवश्यकता")}</h2>
           {summary.shelters.length > 0 &&
             summary.shelters.every(
               (v) =>
                 v.weather.freshness === "unavailable" &&
                 !v.weather.lastSuccessAt,
-            ) && <div className="warning">{NO_FORECAST_MESSAGE}</div>}
+            ) && (
+              <div className="warning">
+                {t(NO_FORECAST_MESSAGE, "मौसम जानकारी अभी उपलब्ध नहीं है। प्रशासक पूर्वानुमान अद्यतन शुरू कर सकते हैं।")}
+              </div>
+            )}
           <div className="wx-cards">
             {summary.shelters.map((v) => (
               <div className="wx-block" key={v.siteId}>
                 <div className="between"><b>{v.siteName}</b><RiskBadge level={v.risk.level} /></div>
                 <div className="row mt-8">
                   <FreshnessBadge freshness={v.weather.freshness} />
-                  <small>Overnight min: {fmtTemp(v.risk.lowestTempC)}</small>
+                  <small>{t("Overnight min", "रात का न्यूनतम")}: {fmtTemp(v.risk.lowestTempC)}</small>
                 </div>
                 <div className="wx-metrics-mini">
-                  <div><small>Blanket shortage</small><b>{v.recommendation.currentShortage}</b></div>
-                  <div><small>Forecast extra</small><b>{v.recommendation.suggestedAdditional}</b></div>
+                  <div><small>{t("Blanket shortage", "कंबल की कमी")}</small><b>{v.recommendation.currentShortage}</b></div>
+                  <div><small>{t("Forecast extra", "पूर्वानुमान अतिरिक्त")}</small><b>{v.recommendation.suggestedAdditional}</b></div>
                 </div>
               </div>
             ))}
-            {summary.shelters.length === 0 && <p>No active shelters in scope.</p>}
+            {summary.shelters.length === 0 && <p>{t("No active shelters in scope.", "कार्यक्षेत्र में कोई सक्रिय आश्रय स्थल नहीं।")}</p>}
           </div>
         </article>
       )}

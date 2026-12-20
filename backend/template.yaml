@@ -446,6 +446,14 @@ Resources:
                 - cognito-idp:AdminInitiateAuth
               Resource: !GetAtt Pool.Arn
       Events:
+        PublicCentres:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/public/centres
+            Method: GET
+            Auth:
+              Authorizer: NONE
         Guest:
           Type: HttpApi
           Properties:

@@ -6,7 +6,8 @@ import {
   type WeatherRefreshSummary,
 } from "../../../packages/weather-types";
 import { updateWeatherConfig } from "../../api";
-import { FreshnessBadge, fmtClock, fmtCoord } from "./WeatherBadge";
+import { useI18n } from "../../i18n/context";
+import { FreshnessBadge, fmtCoord } from "./WeatherBadge";
 import { formatRefreshSummary, weatherStatusDescription } from "../ui/labels";
 
 type Draft = {
@@ -44,6 +45,9 @@ export function AdminWeatherPanel({
   onRefresh: () => void;
   onConfigSaved: (cfg: WeatherConfig) => void;
 }) {
+  const { t, hi, formatLocaleDate } = useI18n();
+  const fmtClockL = (ts: number | string | null | undefined) =>
+    ts == null || ts === "" ? "--" : formatLocaleDate(ts, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
   const base = summary.config ?? DEFAULT_WEATHER_CONFIG;
   const [draft, setDraft] = useState<Draft>(() => toDraft(base));
   const [saving, setSaving] = useState(false);
@@ -56,6 +60,30 @@ export function AdminWeatherPanel({
 
   const setField = (k: keyof Draft, v: string) =>
     setDraft((prev) => ({ ...prev, [k]: v }));
+
+  const formatRefreshL = (r: WeatherRefreshSummary) => {
+    if (!hi) return formatRefreshSummary(r);
+    const parts = [
+      `${r.fetched} आश्रय स्थल अद्यतन`,
+      `${r.cacheHits} कैश परिणाम प्रयुक्त`,
+      `${r.dedupSaved} दोहरे अनुरोध टाले गए`,
+    ];
+    if (r.skipped > 0) parts.push(`${r.skipped} छोड़े गए`);
+    if (r.failed > 0) parts.push(`${r.failed} विफल`);
+    if (r.missingCoords > 0) parts.push(`${r.missingCoords} में निर्देशांक अनुपलब्ध`);
+    return `पूर्वानुमान अद्यतन पूर्ण। ${parts.join(", ")}।`;
+  };
+  const statusDesc = (freshness: OrgWeatherSummary["shelters"][number]["weather"]["freshness"], providerStatus?: string) => {
+    if (!hi) return weatherStatusDescription(freshness, providerStatus);
+    if (freshness === "invalid") return "पूर्वानुमान डेटा सत्यापित नहीं हो सका।";
+    if (freshness === "stale") return "पूर्वानुमान पुराना है और अद्यतन की प्रतीक्षा में है।";
+    if (freshness === "unavailable") {
+      return providerStatus === "missing_coords"
+        ? "आश्रय स्थल के निर्देशांक दर्ज नहीं हैं। स्थल प्रबंधन में स्थान अद्यतन करें।"
+        : "मौसम जानकारी वर्तमान में अनुपलब्ध है।";
+    }
+    return "पूर्वानुमान अद्यतन है।";
+  };
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -71,25 +99,25 @@ export function AdminWeatherPanel({
     const elevatedMinC = Number(draft.elevatedMinC);
 
     if (!Number.isInteger(forecastDays) || forecastDays < 1 || forecastDays > 16) {
-      return setError("Forecast days must be an integer between 1 and 16.");
+      return setError(t("Forecast days must be an integer between 1 and 16.", "पूर्वानुमान दिन 1 से 16 के बीच पूर्णांक होना चाहिए।"));
     }
     if (!Number.isInteger(refreshIntervalMinutes) || refreshIntervalMinutes < 60 || refreshIntervalMinutes > 1440) {
-      return setError("Refresh interval must be between 60 and 1440 minutes.");
+      return setError(t("Refresh interval must be between 60 and 1440 minutes.", "ताज़ा करने का अंतराल 60 से 1440 मिनट के बीच होना चाहिए।"));
     }
     if (!Number.isInteger(staleAfterMinutes) || staleAfterMinutes < 120 || staleAfterMinutes > 4320) {
-      return setError("Stale after must be between 120 and 4320 minutes.");
+      return setError(t("Stale after must be between 120 and 4320 minutes.", "पुराना मानने की अवधि 120 से 4320 मिनट के बीच होनी चाहिए।"));
     }
     if (staleAfterMinutes < refreshIntervalMinutes) {
-      return setError("Stale after must be greater than or equal to refresh interval.");
+      return setError(t("Stale after must be greater than or equal to refresh interval.", "पुराना मानने की अवधि ताज़ा अंतराल के बराबर या अधिक होनी चाहिए।"));
     }
     if (!Number.isInteger(overnightStartHour) || overnightStartHour < 17 || overnightStartHour > 23) {
-      return setError("Overnight start hour must be between 17 and 23.");
+      return setError(t("Overnight start hour must be between 17 and 23.", "रात्रि प्रारंभ घंटा 17 से 23 के बीच होना चाहिए।"));
     }
     if (!Number.isInteger(overnightEndHour) || overnightEndHour < 4 || overnightEndHour > 11) {
-      return setError("Overnight end hour must be between 4 and 11.");
+      return setError(t("Overnight end hour must be between 4 and 11.", "रात्रि समाप्ति घंटा 4 से 11 के बीच होना चाहिए।"));
     }
     if (!(criticalMinC <= highMinC && highMinC <= elevatedMinC)) {
-      return setError("Cold thresholds must satisfy critical <= high <= elevated.");
+      return setError(t("Cold thresholds must satisfy critical <= high <= elevated.", "शीत सीमाएँ गंभीर <= उच्च <= बढ़ा हुआ होनी चाहिए।"));
     }
 
     setSaving(true);
@@ -100,18 +128,13 @@ export function AdminWeatherPanel({
         staleAfterMinutes,
         overnightStartHour,
         overnightEndHour,
-        coldThresholds: {
-          ...base.coldThresholds,
-          criticalMinC,
-          highMinC,
-          elevatedMinC,
-        },
+        coldThresholds: { ...base.coldThresholds, criticalMinC, highMinC, elevatedMinC },
       };
       const res = await updateWeatherConfig(patch);
       onConfigSaved(res.config);
-      setNotice("Weather configuration saved.");
+      setNotice(t("Weather configuration saved.", "मौसम सेटिंग्स सहेजी गईं।"));
     } catch (err: any) {
-      setError(err?.message || "Could not update weather configuration.");
+      setError(err?.message || t("Could not update weather configuration.", "मौसम सेटिंग्स अद्यतन नहीं हो सकीं।"));
     } finally {
       setSaving(false);
     }
@@ -119,88 +142,70 @@ export function AdminWeatherPanel({
 
   const { stats, metrics } = summary;
   const fields: Array<[keyof Draft, string, number, number, number]> = [
-    ["forecastDays", "Forecast days (1-16)", 1, 16, 1],
-    ["refreshIntervalMinutes", "Refresh interval (60-1440 min)", 60, 1440, 15],
-    ["staleAfterMinutes", "Stale after (120-4320 min)", 120, 4320, 15],
-    ["overnightStartHour", "Overnight start (17-23 h)", 17, 23, 1],
-    ["overnightEndHour", "Overnight end (4-11 h)", 4, 11, 1],
-    ["criticalMinC", "Critical min (-30 to 30 °C)", -30, 30, 0.5],
-    ["highMinC", "High min (-30 to 30 °C)", -30, 30, 0.5],
-    ["elevatedMinC", "Elevated min (-30 to 30 °C)", -30, 30, 0.5],
+    ["forecastDays", t("Forecast days (1-16)", "पूर्वानुमान दिन (1-16)"), 1, 16, 1],
+    ["refreshIntervalMinutes", t("Refresh interval (60-1440 min)", "अद्यतन अंतराल (60-1440 मिनट)"), 60, 1440, 15],
+    ["staleAfterMinutes", t("Stale after (120-4320 min)", "पुराना मानें (120-4320 मिनट)"), 120, 4320, 15],
+    ["overnightStartHour", t("Overnight start (17-23 h)", "रात्रि प्रारंभ (17-23 बजे)"), 17, 23, 1],
+    ["overnightEndHour", t("Overnight end (4-11 h)", "रात्रि समाप्ति (4-11 बजे)"), 4, 11, 1],
+    ["criticalMinC", t("Critical min (-30 to 30 °C)", "गंभीर न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
+    ["highMinC", t("High min (-30 to 30 °C)", "उच्च न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
+    ["elevatedMinC", t("Elevated min (-30 to 30 °C)", "बढ़ा न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
   ];
 
   return (
     <article className="wx-root">
       <div className="between">
         <div>
-          <h2>Admin weather coverage & health</h2>
-          <small>Last successful update: {fmtClock(stats.lastRefreshAt)}</small>
+          <h2>{t("Admin weather coverage & health", "प्रशासक मौसम कवरेज और स्थिति")}</h2>
+          <small>{t("Last successful update", "अंतिम सफल अद्यतन")}: {fmtClockL(stats.lastRefreshAt)}</small>
         </div>
-        <button
-          type="button"
-          className="primary"
-          disabled={refreshing}
-          onClick={onRefresh}
-        >
-          {refreshing ? "Updating..." : "Update forecasts"}
+        <button type="button" className="primary" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? t("Updating...", "अद्यतन जारी...") : t("Update forecasts", "पूर्वानुमान अद्यतन करें")}
         </button>
       </div>
 
-      {refreshResult && (
-        <div className="notice">
-          {formatRefreshSummary(refreshResult)}
-        </div>
-      )}
+      {refreshResult && <div className="notice">{formatRefreshL(refreshResult)}</div>}
 
       <div>
-        <span className="wx-section-label">Organization forecast coverage</span>
+        <span className="wx-section-label">{t("Organization forecast coverage", "संगठन पूर्वानुमान कवरेज")}</span>
         <div className="wx-kpis">
-          <div className="wx-kpi"><small>Total</small><strong>{stats.total}</strong></div>
-          <div className="wx-kpi wx-kpi-ok"><small>Updated</small><strong>{stats.fresh}</strong></div>
-          <div className="wx-kpi wx-kpi-warn"><small>Outdated</small><strong>{stats.stale}</strong></div>
-          <div className="wx-kpi"><small>Unavailable</small><strong>{stats.unavailable}</strong></div>
-          <div className="wx-kpi wx-kpi-crit"><small>Invalid</small><strong>{stats.invalid}</strong></div>
-          <div className="wx-kpi wx-kpi-crit"><small>Critical</small><strong>{stats.criticalCount}</strong></div>
-          <div className="wx-kpi wx-kpi-warn"><small>High</small><strong>{stats.highCount}</strong></div>
+          <div className="wx-kpi"><small>{t("Total", "कुल")}</small><strong>{stats.total}</strong></div>
+          <div className="wx-kpi wx-kpi-ok"><small>{t("Updated", "अद्यतन")}</small><strong>{stats.fresh}</strong></div>
+          <div className="wx-kpi wx-kpi-warn"><small>{t("Outdated", "पुराना")}</small><strong>{stats.stale}</strong></div>
+          <div className="wx-kpi"><small>{t("Unavailable", "अनुपलब्ध")}</small><strong>{stats.unavailable}</strong></div>
+          <div className="wx-kpi wx-kpi-crit"><small>{t("Invalid", "अमान्य")}</small><strong>{stats.invalid}</strong></div>
+          <div className="wx-kpi wx-kpi-crit"><small>{t("Critical", "गंभीर")}</small><strong>{stats.criticalCount}</strong></div>
+          <div className="wx-kpi wx-kpi-warn"><small>{t("High", "उच्च")}</small><strong>{stats.highCount}</strong></div>
         </div>
       </div>
 
       {metrics && (
         <div>
-          <span className="wx-section-label">Open-Meteo usage metrics</span>
-          <small className="mt-4 mb-6">Current runtime session counters.</small>
+          <span className="wx-section-label">{t("Open-Meteo usage metrics", "Open-Meteo उपयोग आंकड़े")}</span>
+          <small className="mt-4 mb-6">{t("Current runtime session counters.", "वर्तमान सत्र के आंकड़े।")}</small>
           <div className="wx-kpis">
-            <div className="wx-kpi"><small>Fetch count</small><strong>{metrics.fetchCount}</strong></div>
-            <div className="wx-kpi wx-kpi-ok"><small>Cache hits</small><strong>{metrics.cacheHits}</strong></div>
-            <div className="wx-kpi"><small>Dedup saved</small><strong>{metrics.dedupSaved}</strong></div>
-            <div className={`wx-kpi ${metrics.errors > 0 ? "wx-kpi-crit" : ""}`}>
-              <small>Errors</small><strong>{metrics.errors}</strong>
-            </div>
-            <div className="wx-kpi">
-              <small>Last latency</small>
-              <strong>
-                {metrics.lastLatencyMs != null
-                  ? `${Math.round(metrics.lastLatencyMs)} ms`
-                  : "--"}
-              </strong>
-            </div>
+            <div className="wx-kpi"><small>{t("Fetch count", "प्राप्ति संख्या")}</small><strong>{metrics.fetchCount}</strong></div>
+            <div className="wx-kpi wx-kpi-ok"><small>{t("Cache hits", "कैश हिट")}</small><strong>{metrics.cacheHits}</strong></div>
+            <div className="wx-kpi"><small>{t("Dedup saved", "बचे दोहरे अनुरोध")}</small><strong>{metrics.dedupSaved}</strong></div>
+            <div className={`wx-kpi ${metrics.errors > 0 ? "wx-kpi-crit" : ""}`}><small>{t("Errors", "त्रुटियाँ")}</small><strong>{metrics.errors}</strong></div>
+            <div className="wx-kpi"><small>{t("Last latency", "अंतिम विलंबता")}</small><strong>{metrics.lastLatencyMs != null ? `${Math.round(metrics.lastLatencyMs)} ms` : "--"}</strong></div>
           </div>
         </div>
       )}
 
       <div>
-        <span className="wx-section-label">Per-shelter feed health</span>
+        <span className="wx-section-label">{t("Per-shelter feed health", "प्रत्येक आश्रय स्थल की फ़ीड स्थिति")}</span>
         <div className="wx-table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Shelter</th>
-                <th>Forecast status</th>
-                <th>Status details</th>
-                <th>Grid location</th>
-                <th>Timezone</th>
-                <th>Last updated</th>
-                <th>Failed attempts</th>
+                <th>{t("Shelter", "आश्रय स्थल")}</th>
+                <th>{t("Forecast status", "पूर्वानुमान स्थिति")}</th>
+                <th>{t("Status details", "स्थिति विवरण")}</th>
+                <th>{t("Grid location", "ग्रिड स्थान")}</th>
+                <th>{t("Timezone", "समय क्षेत्र")}</th>
+                <th>{t("Last updated", "अंतिम अद्यतन")}</th>
+                <th>{t("Failed attempts", "विफल प्रयास")}</th>
               </tr>
             </thead>
             <tbody>
@@ -208,25 +213,15 @@ export function AdminWeatherPanel({
                 <tr key={v.siteId}>
                   <td><b>{v.siteName}</b><small>{v.ward}</small></td>
                   <td><FreshnessBadge freshness={v.weather.freshness} /></td>
-                  <td>
-                    <small>
-                      {weatherStatusDescription(
-                        v.weather.freshness,
-                        v.weather.providerStatus,
-                      )}
-                      {v.weather.lastError ? ` ${v.weather.lastError}` : ""}
-                    </small>
-                  </td>
+                  <td><small>{statusDesc(v.weather.freshness, v.weather.providerStatus)}{v.weather.lastError ? ` ${v.weather.lastError}` : ""}</small></td>
                   <td>{fmtCoord(v.weather.gridLocation)}</td>
                   <td>{v.weather.timezone || "--"}</td>
-                  <td>{fmtClock(v.weather.lastSuccessAt)}</td>
+                  <td>{fmtClockL(v.weather.lastSuccessAt)}</td>
                   <td>{v.weather.consecutiveFailures}</td>
                 </tr>
               ))}
               {summary.shelters.length === 0 && (
-                <tr>
-                  <td colSpan={7}>No active shelters configured.</td>
-                </tr>
+                <tr><td colSpan={7}>{t("No active shelters configured.", "कोई सक्रिय आश्रय स्थल कॉन्फ़िगर नहीं है।")}</td></tr>
               )}
             </tbody>
           </table>
@@ -234,7 +229,7 @@ export function AdminWeatherPanel({
       </div>
 
       <form className="wx-block" onSubmit={saveConfig}>
-        <span className="wx-section-label">Weather & cold-risk thresholds</span>
+        <span className="wx-section-label">{t("Weather & cold-risk thresholds", "मौसम और शीत-जोखिम सीमाएँ")}</span>
         {notice && <div className="notice">{notice}</div>}
         {error && <div className="warning">{error}</div>}
         <div className="wx-config-grid">
@@ -243,24 +238,14 @@ export function AdminWeatherPanel({
             return (
               <label key={key} htmlFor={inputId}>
                 {label}
-                <input
-                  id={inputId}
-                  name={key}
-                  type="number"
-                  min={min}
-                  max={max}
-                  step={step}
-                  required
-                  value={draft[key]}
-                  onChange={(e) => setField(key, e.target.value)}
-                />
+                <input id={inputId} name={key} type="number" min={min} max={max} step={step} required value={draft[key]} onChange={(e) => setField(key, e.target.value)} />
               </label>
             );
           })}
         </div>
         <div className="row">
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving..." : "Save config"}
+            {saving ? t("Saving...", "सहेजा जा रहा है...") : t("Save config", "सेटिंग्स सहेजें")}
           </button>
         </div>
       </form>

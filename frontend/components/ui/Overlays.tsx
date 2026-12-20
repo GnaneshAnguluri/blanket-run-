@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../../i18n/context";
 
 export function Modal({
   title,
@@ -12,6 +13,7 @@ export function Modal({
   wide?: boolean;
   children: React.ReactNode;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -39,10 +41,10 @@ export function Modal({
           <button
             type="button"
             className="ghost sm"
-            aria-label="Close dialog"
+            aria-label={t("Close dialog", "संवाद बंद करें")}
             onClick={onClose}
           >
-            <X /> Close
+            <X /> {t("Close", "बंद करें")}
           </button>
         </div>
         {children}
@@ -62,6 +64,7 @@ export function DetailInspector({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -92,10 +95,10 @@ export function DetailInspector({
           <button
             type="button"
             className="ghost sm"
-            aria-label="Close inspector"
+            aria-label={t("Close inspector", "विवरण पैनल बंद करें")}
             onClick={onClose}
           >
-            <X /> Close
+            <X /> {t("Close", "बंद करें")}
           </button>
         </div>
         {children}
@@ -108,11 +111,11 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel,
   danger,
   requireReason,
-  reasonLabel = "Reason",
-  reasonPlaceholder = "Enter reason for this action",
+  reasonLabel,
+  reasonPlaceholder,
   busy,
   onConfirm,
   onCancel,
@@ -129,21 +132,28 @@ export function ConfirmDialog({
   onConfirm: (reason?: string) => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   const [reason, setReason] = useState("");
   const trimmed = reason.trim();
   const blocked = requireReason === "required" && !trimmed;
+  const resolvedCancel = cancelLabel ?? t("Cancel", "रद्द करें");
+  const resolvedReasonLabel = reasonLabel ?? t("Reason", "कारण");
+  const resolvedPlaceholder =
+    reasonPlaceholder ?? t("Enter reason for this action", "इस कार्रवाई का कारण लिखें");
 
   return (
     <Modal title={title} onClose={onCancel}>
       <p className="modal-copy">{description}</p>
       {requireReason && (
         <label className="mt-12">
-          {reasonLabel}
-          {requireReason === "required" ? " (required)" : " (optional)"}
+          {resolvedReasonLabel}
+          {requireReason === "required"
+            ? t(" (required)", " (आवश्यक)")
+            : t(" (optional)", " (वैकल्पिक)")}
           <textarea
             rows={3}
             value={reason}
-            placeholder={reasonPlaceholder}
+            placeholder={resolvedPlaceholder}
             onChange={(e) => setReason(e.target.value)}
             maxLength={300}
             required={requireReason === "required"}
@@ -152,7 +162,7 @@ export function ConfirmDialog({
       )}
       <div className="row mt-16 modal-actions">
         <button type="button" onClick={onCancel} disabled={busy}>
-          {cancelLabel}
+          {resolvedCancel}
         </button>
         <button
           type="button"

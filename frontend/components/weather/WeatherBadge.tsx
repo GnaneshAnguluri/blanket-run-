@@ -97,21 +97,24 @@ export function fmtDateShort(isoDate: string): string {
   });
 }
 
+import { useI18n } from "../../i18n/context";
+import { weatherStatusLabel } from "../ui/labels";
+
 export function RiskBadge({ level }: { level: ColdRiskLevel }) {
+  const { statusName } = useI18n();
   return (
     <span className={`wx-badge wx-risk-${level.toLowerCase()}`}>
-      {level} risk
+      {statusName(`${level} risk`)}
     </span>
   );
 }
 
-import { weatherStatusLabel } from "../ui/labels";
-
 export function FreshnessBadge({ freshness }: { freshness: WeatherFreshness }) {
+  const { hi, statusName } = useI18n();
   if (freshness === "fresh") return null;
   return (
     <span className={`wx-badge wx-fresh-${freshness}`}>
-      {weatherStatusLabel(freshness)}
+      {hi ? statusName(freshness) : weatherStatusLabel(freshness)}
     </span>
   );
 }
@@ -123,6 +126,7 @@ export function AttributionFooter({
   text?: string;
   url?: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className="wx-attribution" role="contentinfo">
       <span>
@@ -131,8 +135,10 @@ export function AttributionFooter({
         </a>
       </span>
       <small>
-        Blanket planning guidance only; verify conditions with local shelter
-        staff.
+        {t(
+          "Blanket planning guidance only; verify conditions with local shelter staff.",
+          "केवल कंबल योजना मार्गदर्शन हेतु; स्थानीय आश्रय स्थल कर्मियों से स्थिति की पुष्टि करें।",
+        )}
       </small>
     </div>
   );

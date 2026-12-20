@@ -5,20 +5,11 @@ import {
   type Site,
   type State,
 } from "../../packages/shared";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import {
-  ConfirmDialog,
-  DetailInspector,
-  EmptyState,
-  FilterBar,
-  HistoryButton,
-  HistoryDrawer,
-  HistoryList,
-  Modal,
-  SearchInput,
-  Select,
-  StatusBadge,
-  values,
+  ConfirmDialog, DetailInspector, EmptyState, FilterBar, HistoryButton,
+  HistoryDrawer, HistoryList, Modal, SearchInput, Select, StatusBadge, values,
 } from "./Shared";
 
 export function SitesView({
@@ -32,6 +23,7 @@ export function SitesView({
   busy: boolean;
   submit: SubmitFn;
 }) {
+  const { t, hi, statusName } = useI18n();
   const isAdmin = person.role === "admin";
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | "point" | "shelter">("all");
@@ -43,6 +35,14 @@ export function SitesView({
     nextStatus: "active" | "inactive" | "archived";
   } | null>(null);
   const [historyTarget, setHistoryTarget] = useState<Site | null>(null);
+
+  const kindOptions = useMemo(
+    () => [
+      { value: "point", label: statusName("point") },
+      { value: "shelter", label: statusName("shelter") },
+    ],
+    [statusName],
+  );
 
   const siteStats = useMemo(() => {
     const map = new Map<string, { lots: number; needs: number }>();
@@ -71,24 +71,16 @@ export function SitesView({
     <div className="stack">
       <article>
         <div className="panel-header">
-          <h2>
-            All sites <span className="count-pill">{visibleSites.length}</span>
-          </h2>
+          <h2>{t("All sites", "सभी स्थल")} <span className="count-pill">{visibleSites.length}</span></h2>
           <button type="button" className="primary" disabled={busy} onClick={() => setShowCreate(true)}>
-            <Plus /> Add site
+            <Plus /> {t("Add site", "स्थल जोड़ें")}
           </button>
         </div>
 
         <FilterBar>
-          <SearchInput value={search} onChange={setSearch} placeholder="Search site, ward, address..." />
-          <div className="tabs" role="tablist" aria-label="Site type filter">
-            {(
-              [
-                ["all", "All"],
-                ["shelter", "Shelters"],
-                ["point", "Collection points"],
-              ] as const
-            ).map(([k, lbl]) => (
+          <SearchInput value={search} onChange={setSearch} placeholder={t("Search site, ward, address...", "स्थल, वार्ड, पता खोजें...")} />
+          <div className="tabs" role="tablist" aria-label={t("Site type filter", "स्थल प्रकार फ़िल्टर")}>
+            {([["all", t("All", "सभी")], ["shelter", t("Shelters", "आश्रय स्थल")], ["point", t("Collection points", "संग्रह केंद्र")]] as const).map(([k, lbl]) => (
               <button key={k} type="button" role="tab" aria-selected={kindFilter === k} className={kindFilter === k ? "tab active" : "tab"} onClick={() => setKindFilter(k)}>
                 {lbl}
               </button>
@@ -100,13 +92,13 @@ export function SitesView({
           <table className="responsive-table">
             <thead>
               <tr>
-                <th>Site</th>
-                <th>Type</th>
-                <th>Status</th>
-                <th>Ward &amp; Coords</th>
-                <th>Contact / Address</th>
-                <th>Records</th>
-                <th>Actions</th>
+                <th>{t("Site", "स्थल")}</th>
+                <th>{t("Type", "प्रकार")}</th>
+                <th>{t("Status", "स्थिति")}</th>
+                <th>{t("Ward & Coords", "वार्ड और निर्देशांक")}</th>
+                <th>{t("Contact / Address", "संपर्क / पता")}</th>
+                <th>{t("Records", "रिकॉर्ड")}</th>
+                <th>{t("Actions", "कार्रवाई")}</th>
               </tr>
             </thead>
             <tbody>
@@ -116,49 +108,39 @@ export function SitesView({
                 const canRestore = st === "inactive" || (st === "archived" && isAdmin);
                 return (
                   <tr key={x.id} className={inspected?.id === x.id ? "selected" : ""}>
-                    <td data-label="Site">
+                    <td data-label={t("Site", "स्थल")}>
                       <b>{x.name}</b>
-                      {x.occupancy != null && <small>Occupancy: {x.occupancy}</small>}
+                      {x.occupancy != null && <small>{t("Occupancy", "उपस्थिति")}: {x.occupancy}</small>}
                     </td>
-                    <td data-label="Type">
-                      <StatusBadge label={x.kind === "point" ? "Collection point" : "Shelter"} tone={x.kind} />
+                    <td data-label={t("Type", "प्रकार")}>
+                      <StatusBadge label={statusName(x.kind)} tone={x.kind} />
                     </td>
-                    <td data-label="Status"><StatusBadge label={st} /></td>
-                    <td data-label="Ward">
+                    <td data-label={t("Status", "स्थिति")}><StatusBadge label={statusName(st)} tone={st} /></td>
+                    <td data-label={t("Ward", "वार्ड")}>
                       <b>{x.ward}</b>
                       <small className="tabular">{x.lat.toFixed(4)}, {x.lng.toFixed(4)}</small>
                     </td>
-                    <td data-label="Contact">
+                    <td data-label={t("Contact", "संपर्क")}>
                       <small>{x.address || "-"}</small>
                       {x.contact && <small>{x.contact}</small>}
                     </td>
-                    <td data-label="Records" className="tabular nowrap-cell">
+                    <td data-label={t("Records", "रिकॉर्ड")} className="tabular nowrap-cell">
                       <small>
-                        {counts.lots} {counts.lots === 1 ? "lot" : "lots"} / {counts.needs} {counts.needs === 1 ? "need" : "needs"}
+                        {hi ? `${counts.lots} लॉट / ${counts.needs} अनुरोध` : `${counts.lots} ${counts.lots === 1 ? "lot" : "lots"} / ${counts.needs} ${counts.needs === 1 ? "need" : "needs"}`}
                       </small>
                     </td>
-                    <td data-label="Actions">
+                    <td data-label={t("Actions", "कार्रवाई")}>
                       <div className="row table-actions">
-                        <button type="button" className="sm" onClick={() => setInspected(x)}>
-                          <Eye /> Details
-                        </button>
-                        <button type="button" className="sm" disabled={busy} onClick={() => setEditing(x)}>
-                          <Edit3 /> Edit
-                        </button>
+                        <button type="button" className="sm" onClick={() => setInspected(x)}><Eye /> {t("Details", "विवरण")}</button>
+                        <button type="button" className="sm" disabled={busy} onClick={() => setEditing(x)}><Edit3 /> {t("Edit", "संपादित करें")}</button>
                         {st === "active" && (
-                          <button type="button" className="sm" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "inactive" })}>
-                            Deactivate
-                          </button>
+                          <button type="button" className="sm" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "inactive" })}>{t("Deactivate", "निष्क्रिय करें")}</button>
                         )}
                         {canRestore && (
-                          <button type="button" className="sm" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "active" })}>
-                            Reactivate
-                          </button>
+                          <button type="button" className="sm" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "active" })}>{t("Reactivate", "पुनः सक्रिय करें")}</button>
                         )}
                         {isAdmin && st !== "archived" && (
-                          <button type="button" className="sm danger" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "archived" })}>
-                            Archive
-                          </button>
+                          <button type="button" className="sm danger" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "archived" })}>{t("Archive", "संग्रहीत करें")}</button>
                         )}
                         <HistoryButton onClick={() => setHistoryTarget(x)} />
                       </div>
@@ -171,37 +153,30 @@ export function SitesView({
         </div>
         {!visibleSites.length && (
           <div className="mt-12">
-            <EmptyState title="No sites match your filter" description="Adjust search terms or register a new site." />
+            <EmptyState title={t("No sites match your filter", "इस फ़िल्टर से कोई स्थल मेल नहीं खाता")} description={t("Adjust search terms or register a new site.", "खोज शब्द बदलें या नया स्थल जोड़ें।")} />
           </div>
         )}
       </article>
 
       {inspected && (
-        <DetailInspector
-          title={inspected.name}
-          subtitle={`${inspected.kind === "point" ? "Collection point" : "Shelter"} · ${inspected.ward}`}
-          onClose={() => setInspected(null)}
-        >
+        <DetailInspector title={inspected.name} subtitle={`${statusName(inspected.kind)} · ${inspected.ward}`} onClose={() => setInspected(null)}>
           <div className="meta-grid">
-            <div><small>Status</small><StatusBadge label={inspected.status ?? "active"} /></div>
-            <div><small>Coordinates</small><b className="tabular">{inspected.lat.toFixed(4)}, {inspected.lng.toFixed(4)}</b></div>
-            <div><small>Lots</small><b>{siteStats.get(inspected.id)?.lots ?? 0}</b></div>
-            <div><small>Needs</small><b>{siteStats.get(inspected.id)?.needs ?? 0}</b></div>
+            <div><small>{t("Status", "स्थिति")}</small><StatusBadge label={statusName(inspected.status ?? "active")} tone={inspected.status ?? "active"} /></div>
+            <div><small>{t("Coordinates", "निर्देशांक")}</small><b className="tabular">{inspected.lat.toFixed(4)}, {inspected.lng.toFixed(4)}</b></div>
+            <div><small>{t("Lots", "लॉट")}</small><b>{siteStats.get(inspected.id)?.lots ?? 0}</b></div>
+            <div><small>{t("Needs", "अनुरोध")}</small><b>{siteStats.get(inspected.id)?.needs ?? 0}</b></div>
             {inspected.kind === "shelter" && (
-              <div><small>Occupancy</small><b>{inspected.occupancy != null ? inspected.occupancy : "Not set"}</b></div>
+              <div><small>{t("Occupancy", "उपस्थिति")}</small><b>{inspected.occupancy != null ? inspected.occupancy : t("Not set", "दर्ज नहीं")}</b></div>
             )}
           </div>
-          {inspected.address && <div><small>Address</small><p className="mt-4">{inspected.address}</p></div>}
-          {inspected.contact && <div><small>Contact</small><p className="mt-4">{inspected.contact}</p></div>}
-          <div>
-            <h3>Change history</h3>
-            <div className="mt-8"><HistoryList entries={inspected.history} /></div>
-          </div>
+          {inspected.address && <div><small>{t("Address", "पता")}</small><p className="mt-4">{inspected.address}</p></div>}
+          {inspected.contact && <div><small>{t("Contact", "संपर्क")}</small><p className="mt-4">{inspected.contact}</p></div>}
+          <div><h3>{t("Change history", "परिवर्तन इतिहास")}</h3><div className="mt-8"><HistoryList entries={inspected.history} /></div></div>
         </DetailInspector>
       )}
 
       {showCreate && (
-        <Modal title="Add site" onClose={() => setShowCreate(false)}>
+        <Modal title={t("Add site", "स्थल जोड़ें")} onClose={() => setShowCreate(false)}>
           <form onSubmit={async (e) => {
             e.preventDefault();
             const f = values(e.currentTarget);
@@ -211,31 +186,29 @@ export function SitesView({
               ward: String(f.ward || "").trim(),
               lat: Number(f.lat),
               lng: Number(f.lng),
-              ...(f.kind === "shelter" && String(f.occupancy || "").trim() !== ""
-                ? { occupancy: Math.floor(Number(f.occupancy)) }
-                : {}),
+              ...(f.kind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
               address: String(f.address || "").trim() || undefined,
               contact: String(f.contact || "").trim() || undefined,
             });
             setShowCreate(false);
           }}>
-            <Select name="kind" label="Site type" options={[{ value: "point", label: "Collection point" }, { value: "shelter", label: "Shelter" }]} />
-            <label>Name<input name="name" maxLength={70} required /></label>
-            <label>Ward<input name="ward" maxLength={60} required /></label>
+            <Select name="kind" label={t("Site type", "स्थल प्रकार")} options={kindOptions} />
+            <label>{t("Name", "नाम")}<input name="name" maxLength={70} required /></label>
+            <label>{t("Ward", "वार्ड")}<input name="ward" maxLength={60} required /></label>
             <div className="pair">
-              <label>Latitude (-90 to 90)<input name="lat" type="number" step="any" min={-90} max={90} placeholder="28.55" required /></label>
-              <label>Longitude (-180 to 180)<input name="lng" type="number" step="any" min={-180} max={180} placeholder="77.22" required /></label>
+              <label>{t("Latitude (-90 to 90)", "अक्षांश (-90 से 90)")}<input name="lat" type="number" step="any" min={-90} max={90} placeholder="28.55" required /></label>
+              <label>{t("Longitude (-180 to 180)", "देशांतर (-180 से 180)")}<input name="lng" type="number" step="any" min={-180} max={180} placeholder="77.22" required /></label>
             </div>
-            <label>Address (optional)<input name="address" maxLength={200} /></label>
-            <label>Occupancy for shelters (optional, 0-100000)<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder="Optional" /></label>
-            <label>Contact (optional)<input name="contact" maxLength={120} /></label>
-            <button className="primary" disabled={busy}>Save site</button>
+            <label>{t("Address (optional)", "पता (वैकल्पिक)")}<input name="address" maxLength={200} /></label>
+            <label>{t("Occupancy for shelters (optional, 0-100000)", "आश्रय स्थल की उपस्थिति (वैकल्पिक, 0-100000)")}<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder={t("Optional", "वैकल्पिक")} /></label>
+            <label>{t("Contact (optional)", "संपर्क (वैकल्पिक)")}<input name="contact" maxLength={120} /></label>
+            <button className="primary" disabled={busy}>{t("Save site", "स्थल सहेजें")}</button>
           </form>
         </Modal>
       )}
 
       {editing && (
-        <Modal title={`Edit site - ${editing.name}`} onClose={() => setEditing(null)}>
+        <Modal title={`${t("Edit site", "स्थल संपादित करें")} - ${editing.name}`} onClose={() => setEditing(null)}>
           {(() => {
             const counts = siteStats.get(editing.id) || { lots: 0, needs: 0 };
             const hasRefs = counts.lots > 0 || counts.needs > 0;
@@ -252,27 +225,25 @@ export function SitesView({
                   lng: Number(f.lng),
                   address: String(f.address || "").trim(),
                   contact: String(f.contact || "").trim(),
-                  ...(editing.kind === "shelter" && String(f.occupancy || "").trim() !== ""
-                    ? { occupancy: Math.floor(Number(f.occupancy)) }
-                    : {}),
+                  ...(editing.kind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
                   reason: String(f.reason || "").trim() || undefined,
                 });
                 setEditing(null);
               }}>
-                <Select name="kind" label={hasRefs ? "Site type (locked while lots or needs exist)" : "Site type"} value={editing.kind} disabled={hasRefs} options={[{ value: "point", label: "Collection point" }, { value: "shelter", label: "Shelter" }]} />
-                <label>Name<input name="name" defaultValue={editing.name} maxLength={70} required /></label>
-                <label>Ward<input name="ward" defaultValue={editing.ward} maxLength={60} required /></label>
+                <Select name="kind" label={hasRefs ? t("Site type (locked while lots or needs exist)", "स्थल प्रकार (लॉट या अनुरोध होने पर लॉक)") : t("Site type", "स्थल प्रकार")} value={editing.kind} disabled={hasRefs} options={kindOptions} />
+                <label>{t("Name", "नाम")}<input name="name" defaultValue={editing.name} maxLength={70} required /></label>
+                <label>{t("Ward", "वार्ड")}<input name="ward" defaultValue={editing.ward} maxLength={60} required /></label>
                 <div className="pair">
-                  <label>Latitude (-90 to 90)<input name="lat" type="number" step="any" min={-90} max={90} defaultValue={editing.lat} required /></label>
-                  <label>Longitude (-180 to 180)<input name="lng" type="number" step="any" min={-180} max={180} defaultValue={editing.lng} required /></label>
+                  <label>{t("Latitude (-90 to 90)", "अक्षांश (-90 से 90)")}<input name="lat" type="number" step="any" min={-90} max={90} defaultValue={editing.lat} required /></label>
+                  <label>{t("Longitude (-180 to 180)", "देशांतर (-180 से 180)")}<input name="lng" type="number" step="any" min={-180} max={180} defaultValue={editing.lng} required /></label>
                 </div>
-                <label>Address<input name="address" defaultValue={editing.address || ""} maxLength={200} /></label>
+                <label>{t("Address", "पता")}<input name="address" defaultValue={editing.address || ""} maxLength={200} /></label>
                 {editing.kind === "shelter" && (
-                  <label>Occupancy (0-100000, blank keeps current)<input name="occupancy" type="number" min={0} max={100000} step={1} defaultValue={editing.occupancy ?? ""} placeholder="Not set" /></label>
+                  <label>{t("Occupancy (0-100000, blank keeps current)", "उपस्थिति (0-100000, रिक्त रखने पर वर्तमान मान्य)")}<input name="occupancy" type="number" min={0} max={100000} step={1} defaultValue={editing.occupancy ?? ""} placeholder={t("Not set", "दर्ज नहीं")} /></label>
                 )}
-                <label>Contact<input name="contact" defaultValue={editing.contact || ""} maxLength={120} /></label>
-                <label>Update note / reason (optional)<input name="reason" maxLength={300} /></label>
-                <button className="primary" disabled={busy}>Save changes</button>
+                <label>{t("Contact", "संपर्क")}<input name="contact" defaultValue={editing.contact || ""} maxLength={120} /></label>
+                <label>{t("Update note / reason (optional)", "अद्यतन टिप्पणी / कारण (वैकल्पिक)")}<input name="reason" maxLength={300} /></label>
+                <button className="primary" disabled={busy}>{t("Save changes", "बदलाव सहेजें")}</button>
               </form>
             );
           })()}
@@ -281,15 +252,15 @@ export function SitesView({
 
       {statusTarget && (
         <ConfirmDialog
-          title={`${statusTarget.nextStatus === "active" ? "Reactivate" : statusTarget.nextStatus === "inactive" ? "Deactivate" : "Archive"} site`}
+          title={statusTarget.nextStatus === "active" ? t("Reactivate site", "स्थल पुनः सक्रिय करें") : statusTarget.nextStatus === "inactive" ? t("Deactivate site", "स्थल निष्क्रिय करें") : t("Archive site", "स्थल संग्रहीत करें")}
           description={
             statusTarget.nextStatus === "archived"
-              ? `Archive ${statusTarget.site.name}? Archived sites are hidden from dispatch and can only be restored by an administrator.`
+              ? hi ? `${statusTarget.site.name} संग्रहीत करें? संग्रहीत स्थल प्रेषण से छिप जाते हैं और केवल प्रशासक ही पुनर्स्थापित कर सकते हैं।` : `Archive ${statusTarget.site.name}? Archived sites are hidden from dispatch and can only be restored by an administrator.`
               : statusTarget.nextStatus === "inactive"
-                ? `Deactivate ${statusTarget.site.name}? Sites with active claims cannot be deactivated.`
-                : `Reactivate ${statusTarget.site.name} for active dispatch?`
+                ? hi ? `${statusTarget.site.name} निष्क्रिय करें? सक्रिय दावों वाले स्थल निष्क्रिय नहीं किए जा सकते।` : `Deactivate ${statusTarget.site.name}? Sites with active claims cannot be deactivated.`
+                : hi ? `सक्रिय प्रेषण के लिए ${statusTarget.site.name} को पुनः सक्रिय करें?` : `Reactivate ${statusTarget.site.name} for active dispatch?`
           }
-          confirmLabel={statusTarget.nextStatus === "active" ? "Reactivate site" : statusTarget.nextStatus === "inactive" ? "Deactivate site" : "Archive site"}
+          confirmLabel={statusTarget.nextStatus === "active" ? t("Reactivate site", "स्थल पुनः सक्रिय करें") : statusTarget.nextStatus === "inactive" ? t("Deactivate site", "स्थल निष्क्रिय करें") : t("Archive site", "स्थल संग्रहीत करें")}
           danger={statusTarget.nextStatus !== "active"}
           requireReason={statusTarget.nextStatus === "archived" ? "required" : "optional"}
           busy={busy}
@@ -302,7 +273,7 @@ export function SitesView({
       )}
 
       {historyTarget && (
-        <HistoryDrawer title={`Site history - ${historyTarget.name}`} entries={historyTarget.history} onClose={() => setHistoryTarget(null)} />
+        <HistoryDrawer title={`${t("Site history", "स्थल इतिहास")} - ${historyTarget.name}`} entries={historyTarget.history} onClose={() => setHistoryTarget(null)} />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { Role, Site } from "../../../packages/shared";
+import { useI18n } from "../../i18n/context";
 
 export const clock = (n: number) =>
   new Date(n).toLocaleTimeString("en-IN", {
@@ -101,11 +102,14 @@ export function SiteCheckboxList({
   selected: string[];
   onChange: (next: string[]) => void;
 }) {
+  const { t, statusName } = useI18n();
   const options = sites.filter((x) => x.kind === kind);
   if (!options.length) {
     return (
       <small>
-        No {kind === "point" ? "collection points" : "shelters"} available.
+        {kind === "point"
+          ? t("No collection centres available.", "कोई संग्रह केंद्र उपलब्ध नहीं है।")
+          : t("No shelters available.", "कोई आश्रय स्थल उपलब्ध नहीं है।")}
       </small>
     );
   }
@@ -127,7 +131,9 @@ export function SiteCheckboxList({
           />
           <span>
             {x.name} ({x.ward})
-            {(x.status ?? "active") !== "active" ? ` - ${x.status}` : ""}
+            {(x.status ?? "active") !== "active"
+              ? ` - ${statusName(x.status ?? "")}`
+              : ""}
           </span>
         </label>
       ))}
@@ -156,6 +162,7 @@ export function PasswordInput({
   onChange?: (val: string) => void;
   placeholder?: string;
 }) {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const controlled = onChange !== undefined;
   return (
@@ -177,7 +184,7 @@ export function PasswordInput({
         <button
           type="button"
           className="pw-toggle"
-          aria-label={visible ? `Hide ${label}` : `Show ${label}`}
+          aria-label={visible ? `${t("Hide", "छिपाएं")} ${label}` : `${t("Show", "दिखाएं")} ${label}`}
           onClick={() => setVisible((v) => !v)}
           disabled={disabled}
         >
@@ -208,13 +215,14 @@ export function PasswordChecklist({
 }: {
   checks: ReturnType<typeof passwordChecks>;
 }) {
+  const { t } = useI18n();
   return (
     <div className="pw-rules" aria-live="polite">
-      <span className={checks.length ? "ok" : ""}>10+ chars</span>
-      <span className={checks.upper ? "ok" : ""}>Uppercase</span>
-      <span className={checks.lower ? "ok" : ""}>Lowercase</span>
-      <span className={checks.number ? "ok" : ""}>Number</span>
-      <span className={checks.symbol ? "ok" : ""}>Symbol</span>
+      <span className={checks.length ? "ok" : ""}>{t("10+ chars", "10+ अक्षर")}</span>
+      <span className={checks.upper ? "ok" : ""}>{t("Uppercase", "बड़ा अक्षर")}</span>
+      <span className={checks.lower ? "ok" : ""}>{t("Lowercase", "छोटा अक्षर")}</span>
+      <span className={checks.number ? "ok" : ""}>{t("Number", "अंक")}</span>
+      <span className={checks.symbol ? "ok" : ""}>{t("Symbol", "चिह्न")}</span>
     </div>
   );
 }

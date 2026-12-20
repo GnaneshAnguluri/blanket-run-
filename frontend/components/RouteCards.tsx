@@ -10,6 +10,7 @@ import {
   stock,
 } from "../../packages/shared";
 import { local } from "../api";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { PhotoButton, Select, StatusBadge, values } from "./Shared";
 
@@ -20,7 +21,7 @@ export function ActiveRunCard({
   busy,
   submit,
   onReturn,
-  t,
+  t: _t,
 }: {
   s: State;
   claim: Claim;
@@ -30,6 +31,7 @@ export function ActiveRunCard({
   onReturn: (c: Claim) => void;
   t: (a: string, b: string) => string;
 }) {
+  const { t, hi, itemName, statusName } = useI18n();
   const l = s.lots.find((x) => x.id === c.lot);
   const n = s.needs.find((x) => x.id === c.need);
   if (!l || !n) return null;
@@ -39,14 +41,20 @@ export function ActiveRunCard({
   const act = (op: string) => submit(op, { claim: c.id });
   const target = c.status === "Reserved" ? origin : dest;
   const redirectOptions = c.surplus ? matches(s, user, c) : [];
+  const minsLeft = Math.max(0, Math.ceil((c.expires - Date.now()) / 60000));
+  const shortReasons = [
+    { value: "Missing", label: t("Missing", "गायब") },
+    { value: "Damp", label: t("Damp", "गीला") },
+    { value: "Damaged", label: statusName("Damaged") },
+  ];
 
   return (
     <section className="op-item">
       <div className="between">
         <b>
-          {c.user} · {c.qty} {l.item}
+          {c.user} · {c.qty} {itemName(l.item)}
         </b>
-        <StatusBadge label={c.status} />
+        <StatusBadge label={statusName(c.status)} tone={c.status} />
       </div>
       <small>
         {locationName(l.site)} -&gt; {dest?.name || n.site}
@@ -54,14 +62,19 @@ export function ActiveRunCard({
       <small className="tabular">
         {l.id} ·{" "}
         {c.status === "Reserved"
-          ? Math.max(0, Math.ceil((c.expires - Date.now()) / 60000)) + " min left"
+          ? hi
+            ? `${minsLeft} मिनट शेष`
+            : `${minsLeft} min left`
           : dest?.ward || ""}
       </small>
 
       {!!c.surplus && (
         <div className="warning stack-sm">
           <div className="row">
-            <TriangleAlert /> {c.surplus} surplus - Shelter demand changed
+            <TriangleAlert />{" "}
+            {hi
+              ? `${c.surplus} अधिशेष - आश्रय स्थल की मांग बदली`
+              : `${c.surplus} surplus - Shelter demand changed`}
           </div>
           <div className="row">
             {redirectOptions.map((m) => (
@@ -72,17 +85,17 @@ export function ActiveRunCard({
                 disabled={busy}
                 onClick={() => submit("reroute", { claim: c.id, need: m.n.id })}
               >
-                {m.qty === c.qty ? "Redirect" : "Split"} {m.qty} -&gt;{" "}
-                {locationName(m.n.site)} ({m.km.toFixed(1)} km)
+                {m.qty === c.qty ? t("Redirect", "मोड़ें") : t("Split", "बाँटें")} {m.qty} -&gt;{" "}
+                {locationName(m.n.site)} ({m.km.toFixed(1)} {t("km", "किमी")})
               </button>
             ))}
             {!c.ack && (
               <button type="button" className="sm" disabled={busy} onClick={() => act("ack")}>
-                Acknowledge
+                {t("Acknowledge", "स्वीकार करें")}
               </button>
             )}
           </div>
-          <small>Return to the hub if no alternative fits.</small>
+          <small>{t("Return to the hub if no alternative fits.", "कोई विकल्प उपयुक्त न होने पर संग्रह केंद्र पर लौटें।")}</small>
         </div>
       )}
 
@@ -93,7 +106,7 @@ export function ActiveRunCard({
           rel="noreferrer"
           href={`https://www.google.com/maps/search/?api=1&query=${target.lat},${target.lng}`}
         >
-          Directions <ArrowUpRight />
+          {t("Directions", "दिशा-निर्देश")} <ArrowUpRight />
         </a>
       )}
 
@@ -108,10 +121,10 @@ export function ActiveRunCard({
           >
             <div className="pair">
               <label>
-                Actual count
+                {t("Actual count", "वास्तविक गिनती")}
                 <input type="number" name="qty" defaultValue={c.qty} required min={1} max={c.qty} />
               </label>
-              <Select name="reason" label="If short" options={["Missing", "Damp", "Damaged"]} />
+              <Select name="reason" label={t("If short", "कम होने पर कारण")} options={shortReasons} />
             </div>
             <button className="primary" disabled={busy}>
               {t("Confirm pickup", "संग्रह की पुष्टि")}
@@ -130,12 +143,12 @@ export function ActiveRunCard({
             }}
           >
             <label>
-              {t("Shelter PIN", "आश्रय पिन")}
-              <input name="pin" required inputMode="numeric" pattern="[0-9]{4}" placeholder="4 digits" />
+              {t("Shelter PIN", "आश्रय स्थल पिन")}
+              <input name="pin" required inputMode="numeric" pattern="[0-9]{4}" placeholder={t("4 digits", "4 अंक")} />
             </label>
             {!local && (
               <label>
-                Optional photo (JPEG/PNG under 5 MB)
+                {t("Optional photo (JPEG/PNG under 5 MB)", "वैकल्पिक फ़ोटो (5 MB से कम JPEG/PNG)")}
                 <input name="photo" type="file" accept="image/*" />
               </label>
             )}
@@ -148,11 +161,11 @@ export function ActiveRunCard({
       <div className="row mt-4">
         {c.status === "Reserved" && !c.extended && (
           <button type="button" className="sm" disabled={busy} onClick={() => act("extend")}>
-            +30 min
+            {t("+30 min", "+30 मिनट")}
           </button>
         )}
         <button type="button" className="sm danger" disabled={busy} onClick={() => onReturn(c)}>
-          {c.status === "Reserved" ? "Release" : "Confirm return"}
+          {c.status === "Reserved" ? t("Release", "मुक्त करें") : t("Confirm return", "वापसी की पुष्टि करें")}
         </button>
       </div>
     </section>
@@ -165,7 +178,7 @@ export function MatchedLotCard({
   options: opts,
   busy,
   submit,
-  t,
+  t: _t,
 }: {
   s: State;
   lot: Lot;
@@ -174,25 +187,28 @@ export function MatchedLotCard({
   submit: SubmitFn;
   t: (a: string, b: string) => string;
 }) {
+  const { t, hi, itemName, sizeName, statusName } = useI18n();
   const x = stock(s, l);
   const locationName = (id: string) => site(s, id)?.name || id;
   return (
     <section className="op-item">
       <div className="between">
         <b>
-          {l.item} x {x.left}
+          {itemName(l.item)} x {x.left}
         </b>
-        <StatusBadge label={l.condition} />
+        <StatusBadge label={statusName(l.condition)} tone={l.condition} />
       </div>
       <small>
-        {locationName(l.site)} · {l.size} · Warmth {l.warmth} · {l.id}
+        {locationName(l.site)} · {sizeName(l.size)} · {t("Warmth", "गर्माहट")} {l.warmth} · {l.id}
       </small>
       <small className="tabular">
-        {x.reserved} reserved · {x.moving} moving · {x.delivered} delivered
+        {hi
+          ? `${x.reserved} आरक्षित · ${x.moving} मार्ग में · ${x.delivered} वितरित`
+          : `${x.reserved} reserved · ${x.moving} moving · ${x.delivered} delivered`}
       </small>
       {l.photo && (
         <div className="row">
-          <PhotoButton photoKey={l.photo} title={`Lot ${l.id}`} />
+          <PhotoButton photoKey={l.photo} title={`${t("Lot", "लॉट")} ${l.id}`} />
         </div>
       )}
       {opts.length > 0 && (
@@ -204,10 +220,10 @@ export function MatchedLotCard({
             submit("claim", { lot: l.id, need: String(f.need || "") }, e.currentTarget);
           }}
         >
-          <select aria-label="Destination" name="need">
+          <select aria-label={t("Destination", "गंतव्य")} name="need">
             {opts.map((m) => (
               <option value={m.n.id} key={m.n.id}>
-                {locationName(m.n.site)} ({m.km.toFixed(1)} km)
+                {locationName(m.n.site)} ({m.km.toFixed(1)} {t("km", "किमी")})
               </option>
             ))}
           </select>

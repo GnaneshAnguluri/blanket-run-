@@ -68,6 +68,7 @@ import {
   loadWeatherMatchContext,
 } from "./weather/http.ts";
 import { refreshOrgWeather } from "./weather/persistence.ts";
+import { listPublicCollectionCentres } from "./public.ts";
 
 const env = process.env;
 const TableName = env.TABLE!;
@@ -568,6 +569,12 @@ export async function handler(event: any) {
     const method = ctx?.http?.method;
     const path = event.rawPath;
 
+    if (path === "/api/public/centres" && method === "GET") {
+      const publicState = await db.read(PublicScope);
+      return reply(200, {
+        centres: listPublicCollectionCentres(publicState),
+      });
+    }
     if (path === "/api/guest" && method === "POST") {
       return reply(200, await guestSession());
     }

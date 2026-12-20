@@ -9,6 +9,7 @@ import {
   stock,
   sum,
 } from "../../packages/shared";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { NeedSummaryCard } from "./SheltersView";
 import { DistributionPlanner } from "./DistributionPlanner";
@@ -20,6 +21,7 @@ export function AnalyticsView({
   s: State;
   submit?: SubmitFn;
 }) {
+  const { t, hi, statusName } = useI18n();
   const runs = useMemo(() => s.claims.filter(active), [s.claims]);
   const moving = useMemo(() => runs.filter((c) => c.status !== "Reserved"), [runs]);
   const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
@@ -31,6 +33,10 @@ export function AnalyticsView({
     [s.claims],
   );
   const locationName = (id: string) => site(s, id)?.name || id;
+  const lotCountText = (units: number, count: number) =>
+    hi
+      ? `${units} इकाइयाँ (${count} लॉट)`
+      : `${units} units (${count} ${count === 1 ? "lot" : "lots"})`;
 
   const siteSummary = useMemo(() => {
     const counts = {
@@ -88,32 +94,32 @@ export function AnalyticsView({
   return (
     <div className="stack">
       <div className="kpis">
-        <MetricSummary icon={Package} label="Available" value={available} sublabel="Clean items" tone="success" />
-        <MetricSummary icon={Shirt} label="Quarantined" value={held} sublabel="Awaiting wash" tone="warning" />
-        <MetricSummary icon={Truck} label="In transit" value={sum(moving, (c) => c.qty)} sublabel={plural(moving.length, "run")} tone="secondary" />
-        <MetricSummary icon={CheckCircle2} label="Delivered" value={delivered} sublabel="Verified items" tone="primary" />
+        <MetricSummary icon={Package} label={t("Available", "उपलब्ध")} value={available} sublabel={t("Clean items", "स्वच्छ सामग्री")} tone="success" />
+        <MetricSummary icon={Shirt} label={t("Quarantined", "अलग रखी सामग्री")} value={held} sublabel={t("Awaiting wash", "धुलाई प्रतीक्षित")} tone="warning" />
+        <MetricSummary icon={Truck} label={t("In transit", "मार्ग में")} value={sum(moving, (c) => c.qty)} sublabel={hi ? `${moving.length} फेरे` : plural(moving.length, "run")} tone="secondary" />
+        <MetricSummary icon={CheckCircle2} label={t("Delivered", "वितरित")} value={delivered} sublabel={t("Verified items", "सत्यापित सामग्री")} tone="primary" />
       </div>
 
       <DistributionPlanner s={s} />
 
       <div className="grid two">
         <article>
-          <h2>Site status summary</h2>
+          <h2>{t("Site status summary", "स्थल स्थिति सारांश")}</h2>
           <div className="meta-grid meta-grid-2 mt-12">
-            <div><small>Points active</small><b>{siteSummary.pointActive}</b></div>
-            <div><small>Points inactive / archived</small><b>{siteSummary.pointInactive} / {siteSummary.pointArchived}</b></div>
-            <div><small>Shelters active</small><b>{siteSummary.shelterActive}</b></div>
-            <div><small>Shelters inactive / archived</small><b>{siteSummary.shelterInactive} / {siteSummary.shelterArchived}</b></div>
+            <div><small>{t("Points active", "सक्रिय संग्रह केंद्र")}</small><b>{siteSummary.pointActive}</b></div>
+            <div><small>{t("Points inactive / archived", "निष्क्रिय / संग्रहीत संग्रह केंद्र")}</small><b>{siteSummary.pointInactive} / {siteSummary.pointArchived}</b></div>
+            <div><small>{t("Shelters active", "सक्रिय आश्रय स्थल")}</small><b>{siteSummary.shelterActive}</b></div>
+            <div><small>{t("Shelters inactive / archived", "निष्क्रिय / संग्रहीत आश्रय स्थल")}</small><b>{siteSummary.shelterInactive} / {siteSummary.shelterArchived}</b></div>
           </div>
         </article>
 
         <article>
-          <h2>Lot status breakdown</h2>
+          <h2>{t("Lot status breakdown", "लॉट स्थिति विवरण")}</h2>
           <div className="meta-grid meta-grid-2 mt-12">
-            <div><small>Active clean stock</small><b>{lotBreakdown.cleanLeft} units ({lotBreakdown.cleanLots} {lotBreakdown.cleanLots === 1 ? "lot" : "lots"})</b></div>
-            <div><small>Needs wash</small><b>{lotBreakdown.washUnits} units ({lotBreakdown.washLots} {lotBreakdown.washLots === 1 ? "lot" : "lots"})</b></div>
-            <div><small>Damaged</small><b>{lotBreakdown.damagedUnits} units ({lotBreakdown.damagedLots} {lotBreakdown.damagedLots === 1 ? "lot" : "lots"})</b></div>
-            <div><small>Archived lots</small><b>{lotBreakdown.archivedUnits} units ({lotBreakdown.archivedLots} {lotBreakdown.archivedLots === 1 ? "lot" : "lots"})</b></div>
+            <div><small>{t("Active clean stock", "सक्रिय स्वच्छ उपलब्ध भंडार")}</small><b>{lotCountText(lotBreakdown.cleanLeft, lotBreakdown.cleanLots)}</b></div>
+            <div><small>{t("Needs wash", "धुलाई आवश्यक")}</small><b>{lotCountText(lotBreakdown.washUnits, lotBreakdown.washLots)}</b></div>
+            <div><small>{t("Damaged", "क्षतिग्रस्त")}</small><b>{lotCountText(lotBreakdown.damagedUnits, lotBreakdown.damagedLots)}</b></div>
+            <div><small>{t("Archived lots", "संग्रहीत लॉट")}</small><b>{lotCountText(lotBreakdown.archivedUnits, lotBreakdown.archivedLots)}</b></div>
           </div>
         </article>
       </div>
@@ -121,36 +127,38 @@ export function AnalyticsView({
       <article>
         <div className="panel-header">
           <h2>
-            Handover records <span className="count-pill">{deliveredClaims.length}</span>
+            {t("Handover records", "हैंडओवर रिकॉर्ड")}{" "}
+            <span className="count-pill">{deliveredClaims.length}</span>
           </h2>
         </div>
         {!deliveredClaims.length ? (
-          <EmptyState title="No completed handovers yet" />
+          <EmptyState title={t("No completed handovers yet", "अभी तक कोई हैंडओवर पूरा नहीं हुआ")} />
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Volunteer</th>
-                  <th>Destination</th>
-                  <th>Quantity</th>
-                  <th>Duration</th>
-                  <th>Status</th>
-                  <th>Photo</th>
+                  <th>{t("Volunteer", "स्वयंसेवक")}</th>
+                  <th>{t("Destination", "गंतव्य")}</th>
+                  <th>{t("Quantity", "मात्रा")}</th>
+                  <th>{t("Duration", "अवधि")}</th>
+                  <th>{t("Status", "स्थिति")}</th>
+                  <th>{t("Photo", "फ़ोटो")}</th>
                 </tr>
               </thead>
               <tbody>
                 {deliveredClaims.map((c) => {
                   const need = s.needs.find((n) => n.id === c.need);
                   const dest = need ? locationName(need.site) : c.need;
+                  const mins = Math.round(((c.done || c.created) - c.created) / 60000);
                   return (
                     <tr key={c.id}>
                       <td><b>{c.user}</b><small>{c.id}</small></td>
                       <td>{dest}</td>
-                      <td className="tabular">{c.qty} items</td>
-                      <td className="tabular">{Math.round(((c.done || c.created) - c.created) / 60000)} min</td>
-                      <td><StatusBadge label="Delivered" /></td>
-                      <td><PhotoButton photoKey={c.photo} title={`Delivery ${c.id}`} /></td>
+                      <td className="tabular">{hi ? `${c.qty} वस्तुएँ` : `${c.qty} items`}</td>
+                      <td className="tabular">{hi ? `${mins} मिनट` : `${mins} min`}</td>
+                      <td><StatusBadge label={statusName("Delivered")} tone="Delivered" /></td>
+                      <td><PhotoButton photoKey={c.photo} title={`${t("Delivery", "डिलीवरी")} ${c.id}`} /></td>
                     </tr>
                   );
                 })}
@@ -162,25 +170,26 @@ export function AnalyticsView({
 
       <article>
         <div className="panel-header">
-          <h2>Unmet needs by ward</h2>
+          <h2>{t("Unmet needs by ward", "वार्ड के अनुसार अपूर्ण अनुरोध")}</h2>
         </div>
         <div className="shelter-grid">
           {s.sites
             .filter((x) => x.kind === "shelter")
             .map((x) => {
               const shelterNeeds = s.needs.filter((n) => n.site === x.id);
+              const st = x.status ?? "active";
               return (
                 <section className="shelter-card" key={x.id}>
                   <div className="between">
                     <b>{x.ward} · {x.name}</b>
-                    <StatusBadge label={x.status ?? "active"} />
+                    <StatusBadge label={statusName(st)} tone={st} />
                   </div>
                   {shelterNeeds.length ? (
                     shelterNeeds.map((n) => (
                       <NeedSummaryCard key={n.id} s={s} n={n} />
                     ))
                   ) : (
-                    <small>No requests logged</small>
+                    <small>{t("No requests logged", "कोई अनुरोध दर्ज नहीं")}</small>
                   )}
                 </section>
               );

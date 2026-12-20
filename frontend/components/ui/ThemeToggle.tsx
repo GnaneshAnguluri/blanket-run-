@@ -1,5 +1,6 @@
 import React from "react";
 import { Moon, Sun } from "lucide-react";
+import { useI18n } from "../../i18n/context";
 import type { ThemeMode } from "./useTheme";
 
 export function ThemeToggleButton({
@@ -7,8 +8,8 @@ export function ThemeToggleButton({
   onToggle,
   compact,
   className = "",
-  labelLight = "Light mode",
-  labelDark = "Dark mode",
+  labelLight,
+  labelDark,
 }: {
   theme: ThemeMode;
   onToggle: () => void;
@@ -17,9 +18,14 @@ export function ThemeToggleButton({
   labelLight?: string;
   labelDark?: string;
 }) {
+  const { t } = useI18n();
   const isDark = theme === "dark";
-  const nextLabel = isDark ? labelLight : labelDark;
-  const aria = isDark ? "Switch to light mode" : "Switch to dark mode";
+  const resolvedLight = labelLight ?? t("Light mode", "लाइट मोड");
+  const resolvedDark = labelDark ?? t("Dark mode", "डार्क मोड");
+  const nextLabel = isDark ? resolvedLight : resolvedDark;
+  const aria = isDark
+    ? t("Switch to light mode", "लाइट मोड में बदलें")
+    : t("Switch to dark mode", "डार्क मोड में बदलें");
   return (
     <button
       type="button"
