@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { useI18n } from "../../i18n/context";
 import { JOURNEY_STAGES, LANDING_COPY } from "../../i18n/landing";
-import { ReliefJourneyFallback } from "./ReliefJourneyFallback";
 
 const STAGE_ICONS: Record<number, LucideIcon> = {
   1: Package,
@@ -154,28 +153,9 @@ export function JourneySection({
               <ArrowRight />
             </a>
             <a href="#home" className="lp-inline-cta">
-              <span>{t("Focus in 3D view", "3D दृश्य में देखें")}</span>
+              <span>{t("View 3D relief journey", "3D राहत यात्रा देखें")}</span>
               <ArrowRight />
             </a>
-          </div>
-        </div>
-
-        <div className="lp-scene-wrap">
-          <div className="lp-scene-head">
-            <div>
-              <span className="lp-eyebrow">{t("Connected overview", "संबद्ध अवलोकन")}</span>
-              <h3>{t("Full eight-stage relief map", "संपूर्ण आठ-चरणीय राहत मानचित्र")}</h3>
-              <p>{t("Select any station below to jump straight to that stage in the cycle and 3D diorama above.", "चक्र और ऊपर दिए गए 3D दृश्य में सीधे उस चरण पर जाने के लिए नीचे किसी भी स्टेशन को चुनें।")}</p>
-            </div>
-            <span className="lp-stage-pill tabular">
-              {t(...LANDING_COPY.journey.stagePrefix)} {current.code}: {t(...current.title)}
-            </span>
-          </div>
-          <div className="lp-scene-frame">
-            <ReliefJourneyFallback
-              activeStage={activeStage}
-              onSelectStage={(id) => onSelectStage(id, true)}
-            />
           </div>
         </div>
       </div>

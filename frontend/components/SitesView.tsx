@@ -180,7 +180,7 @@ export function SitesView({
           <form onSubmit={async (e) => {
             e.preventDefault();
             const f = values(e.currentTarget);
-            await submit("site", {
+            const ok = await submit("site", {
               kind: f.kind,
               name: String(f.name || "").trim(),
               ward: String(f.ward || "").trim(),
@@ -190,7 +190,7 @@ export function SitesView({
               address: String(f.address || "").trim() || undefined,
               contact: String(f.contact || "").trim() || undefined,
             });
-            setShowCreate(false);
+            if (ok) setShowCreate(false);
           }}>
             <Select name="kind" label={t("Site type", "स्थल प्रकार")} options={kindOptions} />
             <label>{t("Name", "नाम")}<input name="name" maxLength={70} required /></label>
@@ -216,7 +216,7 @@ export function SitesView({
               <form onSubmit={async (e) => {
                 e.preventDefault();
                 const f = values(e.currentTarget);
-                await submit("site_update", {
+                const ok = await submit("site_update", {
                   site: editing.id,
                   name: String(f.name || "").trim(),
                   ward: String(f.ward || "").trim(),
@@ -228,7 +228,7 @@ export function SitesView({
                   ...(editing.kind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
                   reason: String(f.reason || "").trim() || undefined,
                 });
-                setEditing(null);
+                if (ok) setEditing(null);
               }}>
                 <Select name="kind" label={hasRefs ? t("Site type (locked while lots or needs exist)", "स्थल प्रकार (लॉट या अनुरोध होने पर लॉक)") : t("Site type", "स्थल प्रकार")} value={editing.kind} disabled={hasRefs} options={kindOptions} />
                 <label>{t("Name", "नाम")}<input name="name" defaultValue={editing.name} maxLength={70} required /></label>
@@ -266,8 +266,9 @@ export function SitesView({
           busy={busy}
           onCancel={() => setStatusTarget(null)}
           onConfirm={async (reason) => {
-            await submit("site_status", { site: statusTarget.site.id, status: statusTarget.nextStatus, reason });
-            setStatusTarget(null);
+            if (await submit("site_status", { site: statusTarget.site.id, status: statusTarget.nextStatus, reason })) {
+              setStatusTarget(null);
+            }
           }}
         />
       )}

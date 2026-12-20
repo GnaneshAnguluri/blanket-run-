@@ -41,7 +41,7 @@ export function NeedEditModal({
         onSubmit={async (e) => {
           e.preventDefault();
           const f = values(e.currentTarget);
-          await submit("edit", {
+          const ok = await submit("edit", {
             need: need.id,
             qty: Number(f.qty),
             priority: f.priority,
@@ -49,7 +49,7 @@ export function NeedEditModal({
             notes: String(f.notes || "").trim(),
             reason: String(f.reason || "").trim() || undefined,
           });
-          onClose();
+          if (ok) onClose();
         }}
         onChange={(e) => {
           const f = values(e.currentTarget);

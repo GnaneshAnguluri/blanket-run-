@@ -13,7 +13,10 @@ import { normalizeOpenMeteo, roundGridCoord } from "./normalize.ts";
 import { WeatherError, validateCoordinates, validateOpenMeteoPayload } from "./validate.ts";
 
 const MAX_RETRY_AFTER_MS = 60_000;
+const MAX_RETRY_WAIT_MS = 5_000;
 const MAX_BACKOFF_MS = 30_000;
+const MAX_CACHE_ENTRIES = 500;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 export function buildForecastUrl(lat: number, lng: number, config: WeatherConfig): string {
   const coords = validateCoordinates(lat, lng);
@@ -136,10 +139,21 @@ export class OpenMeteoClient {
       throw err;
     }
 
-    const grid = roundGridCoord(coords.lat, coords.lng, config.dedupGridDegrees, config.forecastDays);
+    const grid = roundGridCoord(
+      coords.lat,
+      coords.lng,
+      config.dedupGridDegrees,
+      config.forecastDays,
+      config.overnightStartHour,
+      config.overnightEndHour,
+      config.coldThresholds.exposureBelowC,
+    );
     const ttlMs = this.cacheTtlMs ?? Math.max(0, config.refreshIntervalMinutes * 60_000);
+    const now = this.nowImpl();
     const cached = this.cache.get(grid.gridKey);
-    if (cached && cached.expiresAt > this.nowImpl()) {
+    if (cached && cached.expiresAt > now) {
+      this.cache.delete(grid.gridKey);
+      this.cache.set(grid.gridKey, cached);
       this.metrics.cacheHits += 1;
       this.logger?.({ event: "weather_cache_hit", gridKey: grid.gridKey, status: 200, latencyMs: 0 });
       return { weather: { ...cached.weather, requestedLocation: coords }, cacheHit: true, dedupHit: false, latencyMs: 0 };
@@ -192,7 +206,14 @@ export class OpenMeteoClient {
           const msg = reason ? `Open-Meteo request failed (${res.status}): ${reason}` : `Open-Meteo request failed (${res.status})`;
           throw new WeatherError("http_4xx", msg, false, res.status);
         }
+        const contentLen = Number(res.headers.get("content-length") ?? "0");
+        if (Number.isFinite(contentLen) && contentLen > MAX_RESPONSE_BYTES) {
+          throw new WeatherError("invalid_response", "Open-Meteo response exceeds size limit", false, res.status);
+        }
         const text = await res.text();
+        if (text.length > MAX_RESPONSE_BYTES) {
+          throw new WeatherError("invalid_response", "Open-Meteo response exceeds size limit", false, res.status);
+        }
         let raw: unknown;
         try {
           raw = JSON.parse(text);
@@ -202,7 +223,7 @@ export class OpenMeteoClient {
         const validated = validateOpenMeteoPayload(raw);
         const fetchedAt = this.nowImpl();
         const weather = normalizeOpenMeteo(validated, requested, config, fetchedAt);
-        if (ttlMs > 0) this.cache.set(gridKey, { weather, expiresAt: fetchedAt + ttlMs });
+        if (ttlMs > 0) this.setCacheEntry(gridKey, { weather, expiresAt: fetchedAt + ttlMs }, fetchedAt);
         this.metrics.lastLatencyMs = latencyMs;
         this.logger?.({ event: "weather_fetch_ok", gridKey, status: res.status, latencyMs, attempt: attempt + 1 });
         return weather;
@@ -242,10 +263,25 @@ export class OpenMeteoClient {
     }
   }
 
+  private setCacheEntry(key: string, entry: CacheEntry, now: number): void {
+    this.cache.delete(key);
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      for (const [k, v] of this.cache) {
+        if (v.expiresAt <= now) this.cache.delete(k);
+      }
+      while (this.cache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest === undefined) break;
+        this.cache.delete(oldest);
+      }
+    }
+    this.cache.set(key, entry);
+  }
+
   private computeBackoffMs(attempt: number, err: WeatherError): number {
-    if (err.retryAfterMs !== undefined) return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, err.retryAfterMs));
+    if (err.retryAfterMs !== undefined) return Math.min(MAX_RETRY_WAIT_MS, Math.max(0, err.retryAfterMs));
     const cap = Math.min(MAX_BACKOFF_MS, this.baseBackoffMs * 2 ** attempt);
     const r = Math.min(1, Math.max(0, this.randomImpl()));
-    return Math.min(MAX_RETRY_AFTER_MS, Math.round(cap * (0.5 + r * 0.5)));
+    return Math.min(MAX_RETRY_WAIT_MS, Math.round(cap * (0.5 + r * 0.5)));
   }
 }

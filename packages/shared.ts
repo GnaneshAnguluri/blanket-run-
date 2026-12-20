@@ -424,7 +424,7 @@ export function matches(
       const fromSite = site(s, l.site);
       if (!redirect && !isActiveSite(fromSite)) return [];
       const qty = redirect ? redirect.surplus : stock(s, l).left;
-      if (!qty || (!redirect && qty * weights[l.item] > room)) return [];
+      if (qty < 1 || (!redirect && qty * weights[l.item] > room)) return [];
       return s.needs.flatMap((n) => {
         const toSite = site(s, n.site);
         if (!isActiveSite(toSite) || !isOpenNeed(n)) return [];
@@ -521,6 +521,10 @@ export function audit(s: State) {
       extra === sum(s.claims, (c) => (c.need === n.id ? c.surplus : 0)),
     );
   }
+  const claimIdCounts = new Map<string, number>();
+  for (const c of s.claims) {
+    claimIdCounts.set(c.id, (claimIdCounts.get(c.id) ?? 0) + 1);
+  }
   for (const c of s.claims) {
     const l = s.lots.find((x) => x.id === c.lot),
       n = s.needs.find((x) => x.id === c.need);
@@ -529,7 +533,7 @@ export function audit(s: State) {
       c.id,
       c.surplus >= 0 &&
         c.surplus <= c.qty &&
-        s.claims.filter((x) => x.id === c.id).length === 1,
+        claimIdCounts.get(c.id) === 1,
     );
     check(
       6,

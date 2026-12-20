@@ -39,7 +39,7 @@ export default defineConfig({
       manifest: {
         name: "Blanket Run",
         short_name: "Blanket Run",
-        theme_color: "#101821",
+        theme_color: "#F6F5F2",
         icons: [],
       },
       workbox: { globPatterns: ["**/*.{js,css,html,svg,woff2}"] },

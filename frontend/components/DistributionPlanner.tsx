@@ -4,6 +4,7 @@ import {
   clean,
   demand,
   distance,
+  effectiveNeedPriority,
   isActiveSite,
   isOpenNeed,
   stock,
@@ -53,7 +54,8 @@ export function DistributionPlanner({ s }: { s: State }) {
       .filter((n) => isOpenNeed(n) && demand(s, n).gap > 0)
       .sort(
         (a, b) =>
-          (PRIORITY_RANK[b.priority] || 0) - (PRIORITY_RANK[a.priority] || 0) ||
+          (PRIORITY_RANK[effectiveNeedPriority(s, b)] || 0) -
+            (PRIORITY_RANK[effectiveNeedPriority(s, a)] || 0) ||
           demand(s, b).gap - demand(s, a).gap,
       );
 
@@ -81,10 +83,11 @@ export function DistributionPlanner({ s }: { s: State }) {
         .sort((a, b) => (a.dist ?? 9999) - (b.dist ?? 9999) || b.avail - a.avail);
 
       const best = candidateLots[0] ?? null;
+      const effectivePriority = effectiveNeedPriority(s, n);
       const reasons: string[] = [
         hi
-          ? `${statusName(n.priority)} अनुरोध: ${d.gap} ${itemName(n.item)} की कमी (${d.incoming} आ रहा है)।`
-          : `${n.priority} request with ${d.gap} ${n.item} still short (${d.incoming} incoming).`,
+          ? `${statusName(effectivePriority)} अनुरोध: ${d.gap} ${itemName(n.item)} की कमी (${d.incoming} आ रहा है)।`
+          : `${effectivePriority} request with ${d.gap} ${n.item} still short (${d.incoming} incoming).`,
       ];
       if (best) {
         const distNote =
@@ -116,7 +119,7 @@ export function DistributionPlanner({ s }: { s: State }) {
         shelterName: sh.name,
         shelterWard: sh.ward,
         item: n.item,
-        priority: n.priority,
+        priority: effectivePriority,
         shortage: d.gap,
         incoming: d.incoming,
         occupancy: sh.occupancy ?? null,

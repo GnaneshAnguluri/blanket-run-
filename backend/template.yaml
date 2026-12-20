@@ -315,6 +315,89 @@ Resources:
       AlarmActions:
         - !Ref Alerts
 
+  StreamFailures:
+    Type: AWS::SQS::Queue
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Captures DynamoDB stream records that fail processing after MaximumRetryAttempts so WS/escalation events are not silently dropped
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  StreamFailuresBacklog:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Triggers when StreamFailures has one or more failed DynamoDB stream records.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt StreamFailures.QueueName
+      Period: 300
+      EvaluationPeriods: 1
+      Statistic: Maximum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref Alerts
+
+  AppErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Triggers when App Lambda encounters invocation errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref App
+      Period: 300
+      EvaluationPeriods: 1
+      Statistic: Sum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref Alerts
+
+  AppThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Triggers when App Lambda invocations are throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref App
+      Period: 300
+      EvaluationPeriods: 1
+      Statistic: Sum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref Alerts
+
+  Http5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Triggers when the HTTP API returns 5xx server errors.
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref Http
+      Period: 300
+      EvaluationPeriods: 1
+      Statistic: Sum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref Alerts
+
+  HttpAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/httpapi/${AWS::StackName}-access'
+      RetentionInDays: 30
+
   Http:
     Type: AWS::Serverless::HttpApi
     Metadata:
@@ -335,6 +418,9 @@ Resources:
           - GET
           - POST
           - OPTIONS
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","errorMessage":"$context.error.message"}'
       DefaultRouteSettings:
         ThrottlingBurstLimit: 50
         ThrottlingRateLimit: 25
@@ -420,6 +506,8 @@ Resources:
             BucketName: !Ref Photos
         - SQSSendMessagePolicy:
             QueueName: !GetAtt Escalations.QueueName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt StreamFailures.QueueName
         - SQSPollerPolicy:
             QueueName: !GetAtt Escalations.QueueName
         - SNSPublishMessagePolicy:
@@ -505,6 +593,9 @@ Resources:
             StartingPosition: LATEST
             MaximumRetryAttempts: 3
             BatchSize: 20
+            DestinationConfig:
+              OnFailure:
+                Destination: !GetAtt StreamFailures.Arn
             FunctionResponseTypes:
               - ReportBatchItemFailures
         Queue:

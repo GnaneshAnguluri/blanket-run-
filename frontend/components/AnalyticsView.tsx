@@ -25,7 +25,7 @@ export function AnalyticsView({
   const runs = useMemo(() => s.claims.filter(active), [s.claims]);
   const moving = useMemo(() => runs.filter((c) => c.status !== "Reserved"), [runs]);
   const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const held = sum(s.lots, (l) => (l.condition === "Needs wash" ? l.qty : 0));
+  const held = sum(s.lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
   const delivered = sum(s.lots, (l) => stock(s, l).delivered);
 
   const deliveredClaims = useMemo(

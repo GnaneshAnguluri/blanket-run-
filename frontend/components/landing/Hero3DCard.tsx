@@ -45,7 +45,7 @@ export function Hero3DCard({
         <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="lp-3d-chip lp-3d-chip-inline">
             <Compass aria-hidden="true" />
-            <span>{t("Interactive 3D Relief Journey", "इंटरैक्टिव 3D राहत यात्रा")}</span>
+            <span>{t("3D Relief Journey", "3D राहत यात्रा")}</span>
           </span>
           <button
             type="button"

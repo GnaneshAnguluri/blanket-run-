@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 
-test.use({ launchOptions: { channel: "chrome" } });
+if (process.env.PW_CHANNEL) {
+  test.use({ launchOptions: { channel: process.env.PW_CHANNEL } });
+}
 
 const BASE_URL = "http://127.0.0.1:5185";
 
@@ -46,7 +48,8 @@ test("public homepage, auth routes, legacy redirects, and 404 map cleanly", asyn
 });
 
 test("dispatch and lab", async ({ page }) => {
-  page.on("pageerror", (e) => console.error(e));
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e));
   await page.goto(BASE_URL + "/app");
   await expect(page.getByText("Operations overview")).toBeVisible();
   await page.getByRole("button", { name: "Verify" }).click();
@@ -61,6 +64,7 @@ test("dispatch and lab", async ({ page }) => {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  expect(pageErrors, `Unexpected page errors: ${pageErrors.map((e) => e.message).join("; ")}`).toHaveLength(0);
 });
 
 test("intake, offline pickup, reconnect and verified delivery", async ({

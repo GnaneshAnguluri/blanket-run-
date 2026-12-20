@@ -204,8 +204,9 @@ export function RouteView({
           busy={busy}
           onCancel={() => setReturnTarget(null)}
           onConfirm={async () => {
-            await submit("release", { claim: returnTarget.id });
-            setReturnTarget(null);
+            if (await submit("release", { claim: returnTarget.id })) {
+              setReturnTarget(null);
+            }
           }}
         />
       )}

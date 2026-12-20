@@ -6,6 +6,7 @@ import {
   type State,
   active,
   demand,
+  effectiveNeedPriority,
   needState,
   sum,
 } from "../../packages/shared";
@@ -56,10 +57,10 @@ export function computeShelterPriorityData(
     totalDemand > 0 ? Math.min(100, Math.round((100 * delivered) / totalDemand)) : null;
 
   const topNeedPriority = openNeeds.some(
-    (n) => n.priority === "Critical" && demand(s, n).gap > 0,
+    (n) => effectiveNeedPriority(s, n) === "Critical" && demand(s, n).gap > 0,
   )
     ? "Critical"
-    : openNeeds.some((n) => n.priority === "High" && demand(s, n).gap > 0)
+    : openNeeds.some((n) => effectiveNeedPriority(s, n) === "High" && demand(s, n).gap > 0)
       ? "High"
       : openNeeds.length > 0
         ? "Normal"

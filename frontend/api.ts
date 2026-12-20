@@ -51,6 +51,33 @@ export function makeApiError(status: number | undefined, message: string): ApiEr
 }
 
 let token = "";
+let amplifyConfigured: Promise<void> | null = null;
+
+function ensureAmplifyConfigured(): Promise<void> {
+  if (local) return Promise.resolve();
+  if (!amplifyConfigured) {
+    amplifyConfigured = import("aws-amplify")
+      .then(({ Amplify }) => {
+        Amplify.configure({
+          Auth: {
+            Cognito: {
+              userPoolId: env.VITE_POOL_ID,
+              userPoolClientId: env.VITE_CLIENT_ID,
+            },
+          },
+        });
+      })
+      .catch((err) => {
+        amplifyConfigured = null;
+        throw err;
+      });
+  }
+  return amplifyConfigured;
+}
+
+if (!local && env.VITE_POOL_ID && env.VITE_CLIENT_ID) {
+  void ensureAmplifyConfigured().catch(() => {});
+}
 
 function tokenPayload(jwt: string): Record<string, unknown> | undefined {
   try {
@@ -228,15 +255,7 @@ export async function login(
     location.href = "/app";
     return;
   }
-  const { Amplify } = await import("aws-amplify");
-  Amplify.configure({
-    Auth: {
-      Cognito: {
-        userPoolId: env.VITE_POOL_ID,
-        userPoolClientId: env.VITE_CLIENT_ID,
-      },
-    },
-  });
+  await ensureAmplifyConfigured();
   const auth = await import("aws-amplify/auth");
   if (name) {
     delete sessionStorage.guestToken;
@@ -295,6 +314,7 @@ export async function api<T = Record<string, any>>(
     throw makeApiError(undefined, "Set VITE_API_URL or run npm run dev");
   }
   if (!local) {
+    await ensureAmplifyConfigured();
     token =
       activeGuestToken() ||
       (

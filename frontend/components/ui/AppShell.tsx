@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ChevronRight,
   Languages,
@@ -65,6 +65,15 @@ export function AppShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const { theme, toggleTheme } = useTheme();
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
   const i18n = useI18n();
   const isHi = hiProp !== undefined ? hiProp : i18n.hi;
   const effLang = isHi ? "hi" : "en";
@@ -253,7 +262,7 @@ export function AppShell({
                   className="wx-top-src"
                   href="https://open-meteo.com/"
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   title={t("Weather data by Open-Meteo.com", "Open-Meteo.com से मौसम डेटा")}
                 >
                   Open-Meteo

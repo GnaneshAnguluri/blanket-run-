@@ -46,8 +46,9 @@ export function calculateShelterBlanketDemand(
   risk: ColdRiskAssessment,
   config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
   now = Date.now(),
+  precomputedOrgStock?: number,
 ): BlanketDemandRecommendation {
-  const currentUsableStock = computeOrgUsableBlanketStock(state);
+  const currentUsableStock = precomputedOrgStock ?? computeOrgUsableBlanketStock(state);
 
   let approvedDemand = 0;
   let reservedStock = 0;

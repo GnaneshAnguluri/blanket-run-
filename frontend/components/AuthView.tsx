@@ -151,7 +151,7 @@ export function AuthView({
       await acceptInvitationApi({ token: inviteToken.trim(), username: uname, password: pw, displayName: displayName || undefined });
       accepted = true;
       await login(uname, pw, "");
-      if (!local) { history.replaceState({}, "", "/"); onAuthenticated(); }
+      if (!local) { onAuthenticated(); }
     } catch (err: any) {
       if (accepted) {
         setPrefillUser(uname); setInvitePassword(""); setMode("signin");
@@ -176,6 +176,8 @@ export function AuthView({
       setBusy(false);
     }
   }
+
+  const guestDemoEnabled = !local && import.meta.env.VITE_GUEST_DEMO_ENABLED === "true";
 
   const signupDisabledTitle = !publicSignupEnabled
     ? t(
@@ -298,7 +300,7 @@ export function AuthView({
           />
         )}
 
-        {!local && (
+        {guestDemoEnabled && (
           <div className="auth-footer">
             <button type="button" disabled={busy} onClick={handleGuest}>
               {busy ? t("Please wait...", "कृपया प्रतीक्षा करें...") : t("Try Guest Demo", "अतिथि डेमो आज़माएं")} <ArrowRight />

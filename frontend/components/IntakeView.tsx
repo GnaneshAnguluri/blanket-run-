@@ -118,7 +118,7 @@ export function IntakeView({
               if (bundleInvalid) return;
               const form = e.currentTarget;
               const f = values(form);
-              await submit(
+              const ok = await submit(
                 "intake",
                 {
                   ...f,
@@ -130,8 +130,10 @@ export function IntakeView({
                 },
                 form,
               );
-              setIntakeQty(10);
-              setBundleSize(10);
+              if (ok) {
+                setIntakeQty(10);
+                setBundleSize(10);
+              }
             }}
           >
             <label>
@@ -303,8 +305,9 @@ export function IntakeView({
           busy={busy}
           onCancel={() => setArchiveLot(null)}
           onConfirm={async (reason) => {
-            await submit("lot_archive", { lot: archiveLot.id, reason });
-            setArchiveLot(null);
+            if (await submit("lot_archive", { lot: archiveLot.id, reason })) {
+              setArchiveLot(null);
+            }
           }}
         />
       )}

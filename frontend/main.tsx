@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Boxes,
@@ -37,8 +37,12 @@ import { AuditView, SitesView, UsersView } from "./components/AdminViews";
 import { DashboardView } from "./components/DashboardView";
 import { AnalyticsView, IntakeView, SheltersView } from "./components/OperationsViews";
 import { DistributionPlanner } from "./components/DistributionPlanner";
-import { LabView, ProfileView, RouteView } from "./components/VolunteerViews";
+import { ProfileView, RouteView } from "./components/VolunteerViews";
+const LabView = lazy(() =>
+  import("./components/LabView").then((m) => ({ default: m.LabView })),
+);
 import { WeatherPage } from "./components/weather/WeatherPage";
+import { AppErrorBoundary } from "./components/ui/AppErrorBoundary";
 import { AppShell, type NavRouteDef } from "./components/ui/AppShell";
 import { useAppSession } from "./components/ui/useAppSession";
 import { PageHeader } from "./components/Shared";
@@ -304,7 +308,11 @@ function App() {
           {routeKey === "sites" && <SitesView s={s} person={p} busy={session.busy} submit={session.submit} />}
           {routeKey === "users" && <UsersView s={s} person={p} busy={session.busy} submit={session.submit} inviteNotice={session.inviteNotice} onClearInviteNotice={() => session.setInviteNotice(null)} />}
           {routeKey === "audit" && <AuditView s={s} />}
-          {routeKey === "verify" && <LabView />}
+          {routeKey === "verify" && (
+            <Suspense fallback={<article><p>{t("Loading verification lab...", "सत्यापन प्रयोगशाला लोड हो रही है...")}</p></article>}>
+              <LabView />
+            </Suspense>
+          )}
           {routeKey === "profile" && <ProfileView s={s} person={p} busy={session.busy} submit={session.submit} />}
         </fieldset>
       )}
@@ -320,7 +328,9 @@ function App() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <LanguageProvider>
-    <App />
-  </LanguageProvider>,
+  <AppErrorBoundary>
+    <LanguageProvider>
+      <App />
+    </LanguageProvider>
+  </AppErrorBoundary>,
 );

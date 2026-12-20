@@ -45,7 +45,7 @@ export function AdminWeatherPanel({
   onRefresh: () => void;
   onConfigSaved: (cfg: WeatherConfig) => void;
 }) {
-  const { t, hi, formatLocaleDate } = useI18n();
+  const { t, hi, lang, formatLocaleDate } = useI18n();
   const fmtClockL = (ts: number | string | null | undefined) =>
     ts == null || ts === "" ? "--" : formatLocaleDate(ts, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
   const base = summary.config ?? DEFAULT_WEATHER_CONFIG;
@@ -61,29 +61,9 @@ export function AdminWeatherPanel({
   const setField = (k: keyof Draft, v: string) =>
     setDraft((prev) => ({ ...prev, [k]: v }));
 
-  const formatRefreshL = (r: WeatherRefreshSummary) => {
-    if (!hi) return formatRefreshSummary(r);
-    const parts = [
-      `${r.fetched} आश्रय स्थल अद्यतन`,
-      `${r.cacheHits} कैश परिणाम प्रयुक्त`,
-      `${r.dedupSaved} दोहरे अनुरोध टाले गए`,
-    ];
-    if (r.skipped > 0) parts.push(`${r.skipped} छोड़े गए`);
-    if (r.failed > 0) parts.push(`${r.failed} विफल`);
-    if (r.missingCoords > 0) parts.push(`${r.missingCoords} में निर्देशांक अनुपलब्ध`);
-    return `पूर्वानुमान अद्यतन पूर्ण। ${parts.join(", ")}।`;
-  };
-  const statusDesc = (freshness: OrgWeatherSummary["shelters"][number]["weather"]["freshness"], providerStatus?: string) => {
-    if (!hi) return weatherStatusDescription(freshness, providerStatus);
-    if (freshness === "invalid") return "पूर्वानुमान डेटा सत्यापित नहीं हो सका।";
-    if (freshness === "stale") return "पूर्वानुमान पुराना है और अद्यतन की प्रतीक्षा में है।";
-    if (freshness === "unavailable") {
-      return providerStatus === "missing_coords"
-        ? "आश्रय स्थल के निर्देशांक दर्ज नहीं हैं। स्थल प्रबंधन में स्थान अद्यतन करें।"
-        : "मौसम जानकारी वर्तमान में अनुपलब्ध है।";
-    }
-    return "पूर्वानुमान अद्यतन है।";
-  };
+  const formatRefreshL = (r: WeatherRefreshSummary) => formatRefreshSummary(r, lang);
+  const statusDesc = (freshness: OrgWeatherSummary["shelters"][number]["weather"]["freshness"], providerStatus?: string) =>
+    weatherStatusDescription(freshness, providerStatus, lang);
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();

@@ -54,22 +54,15 @@ export function ShelterDetailView({
   const canEditSite = role === "admin" || role === "coordinator";
   const [tab, setTab] = useState<DetailTab>("overview");
   const sh = s.sites.find((x) => x.id === siteId);
-  if (!sh) {
-    return (
-      <EmptyState
-        title={t("Shelter not found", "आश्रय स्थल नहीं मिला")}
-        action={<button type="button" onClick={onBack}>{t("Back to queue", "सूची पर वापस जाएं")}</button>}
-      />
-    );
-  }
 
-  const data = computeShelterPriorityData(sh, s, weatherView);
   const shelterClaims = useMemo(() => {
+    if (!sh) return [];
     const needIds = new Set(s.needs.filter((n) => n.site === sh.id).map((n) => n.id));
     return s.claims.filter((c) => needIds.has(c.need));
-  }, [s.needs, s.claims, sh.id]);
+  }, [s.needs, s.claims, sh]);
 
   const nearbyPoints = useMemo(() => {
+    if (!sh) return [];
     const valid = Number.isFinite(sh.lat) && Number.isFinite(sh.lng);
     return s.sites
       .filter((x) => x.kind === "point" && isActiveSite(x))
@@ -81,6 +74,17 @@ export function ShelterDetailView({
       })
       .sort((a, b) => (a.dist ?? 9999) - (b.dist ?? 9999));
   }, [s.sites, s.lots, sh]);
+
+  if (!sh) {
+    return (
+      <EmptyState
+        title={t("Shelter not found", "आश्रय स्थल नहीं मिला")}
+        action={<button type="button" onClick={onBack}>{t("Back to queue", "सूची पर वापस जाएं")}</button>}
+      />
+    );
+  }
+
+  const data = computeShelterPriorityData(sh, s, weatherView);
 
   return (
     <div className="stack">

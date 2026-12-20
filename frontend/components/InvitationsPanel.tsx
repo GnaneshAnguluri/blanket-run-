@@ -102,7 +102,7 @@ export function InvitationsPanel({
             e.preventDefault();
             const form = e.currentTarget;
             const f = values(form);
-            await submit(
+            const ok = await submit(
               "invite_create",
               {
                 email: String(f.email || "").trim(),
@@ -115,7 +115,7 @@ export function InvitationsPanel({
               },
               form,
             );
-            setInviteSiteIds([]);
+            if (ok) setInviteSiteIds([]);
           }}>
             <div className="pair">
               <label>{t("Email", "ईमेल")}<input name="email" type="email" required /></label>
@@ -215,8 +215,9 @@ export function InvitationsPanel({
           busy={busy}
           onCancel={() => setInviteActionTarget(null)}
           onConfirm={async (reason) => {
-            await submit("invite_status", { invitationId: inviteActionTarget.inv.id, inviteAction: inviteActionTarget.action, reason });
-            setInviteActionTarget(null);
+            if (await submit("invite_status", { invitationId: inviteActionTarget.inv.id, inviteAction: inviteActionTarget.action, reason })) {
+              setInviteActionTarget(null);
+            }
           }}
         />
       )}

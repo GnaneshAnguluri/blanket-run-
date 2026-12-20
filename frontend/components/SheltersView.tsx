@@ -137,7 +137,7 @@ export function SheltersView({
 
   const canManageNeed = (n: Need) => privileged || assigned.includes(n.site);
   const showDemoPin = (n: Need) =>
-    (local || person.scope === "demo#south_delhi") &&
+    local &&
     n.id.startsWith("N") &&
     !n.history?.some((h) => h.action === "rotate_pin" || h.action === "rotate");
 
@@ -317,8 +317,9 @@ export function SheltersView({
           busy={busy}
           onCancel={() => setCancelTarget(null)}
           onConfirm={async (reason) => {
-            await submit("need_status", { need: cancelTarget.id, status: "cancelled", reason });
-            setCancelTarget(null);
+            if (await submit("need_status", { need: cancelTarget.id, status: "cancelled", reason })) {
+              setCancelTarget(null);
+            }
           }}
         />
       )}

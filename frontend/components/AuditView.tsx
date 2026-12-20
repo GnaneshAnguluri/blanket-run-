@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
 import { type AuditCategory, type State } from "../../packages/shared";
 import { fetchAuditVerify } from "../api";
@@ -16,21 +16,28 @@ export function AuditView({ s }: { s: State }) {
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const runVerify = useCallback(async () => {
     setVerifying(true);
     setVerifyError("");
     try {
-      setVerify(await fetchAuditVerify());
+      const res = await fetchAuditVerify();
+      if (mountedRef.current) setVerify(res);
     } catch (e: any) {
-      setVerifyError(e.message || t("Could not verify ledger", "लेजर सत्यापित नहीं हो सका"));
+      if (mountedRef.current) setVerifyError(e.message || "Could not verify ledger");
     } finally {
-      setVerifying(false);
+      if (mountedRef.current) setVerifying(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
-    runVerify();
+    void runVerify();
   }, [runVerify]);
 
   const filteredEvents = useMemo(() => {

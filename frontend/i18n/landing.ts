@@ -207,17 +207,17 @@ export const LANDING_COPY = {
     prev: ["Previous stage", "पिछला चरण"] as [string, string],
     next: ["Next stage", "अगला चरण"] as [string, string],
     findNearby: ["Find the nearest centre", "नज़दीकी केंद्र खोजें"] as [string, string],
-    sceneEyebrow: ["Interactive 3D Relief Journey", "इंटरैक्टिव 3D राहत यात्रा"] as [string, string],
+    sceneEyebrow: ["3D Relief Journey", "3D राहत यात्रा"] as [string, string],
     sceneTitle: ["Explore the connected relief ecosystem", "परस्पर जुड़े राहत तंत्र का अनुभव करें"] as [string, string],
     sceneHint: [
       "Drag to rotate, scroll to zoom, or click any station to inspect its role in the cycle.",
       "घुमाने के लिए खींचें, ज़ूम करने के लिए स्क्रॉल करें, या किसी भी चरण की जानकारी देखने के लिए उस पर क्लिक करें।",
     ] as [string, string],
     resetView: ["Reset view", "दृश्य रीसेट करें"] as [string, string],
-    loading3d: ["Loading interactive 3D scene…", "इंटरैक्टिव 3D दृश्य लोड हो रहा है…"] as [string, string],
+    loading3d: ["Loading 3D scene…", "3D दृश्य लोड हो रहा है…"] as [string, string],
     fallbackNote: [
-      "Showing interactive isometric overview for best accessibility and performance.",
-      "बेहतर सुलभता और प्रदर्शन के लिए इंटरैक्टिव आइसोमेट्रिक दृश्य दिखाया जा रहा है।",
+      "Showing isometric overview for best accessibility and performance.",
+      "बेहतर सुलभता और प्रदर्शन के लिए आइसोमेट्रिक दृश्य दिखाया जा रहा है।",
     ] as [string, string],
   },
   locator: {

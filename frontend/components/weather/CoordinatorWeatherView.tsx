@@ -28,23 +28,14 @@ export function CoordinatorWeatherView({
   onRefresh?: () => void;
   refreshing?: boolean;
 }) {
-  const { t, hi, statusName, formatLocaleDate } = useI18n();
+  const { t, hi, lang, statusName, formatLocaleDate } = useI18n();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const fmtClockL = (ts: number | string | null | undefined) =>
     ts == null || ts === "" ? "--" : formatLocaleDate(ts, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
   const fmtDateL = (iso: string) =>
     formatLocaleDate(`${iso}T00:00:00`, { weekday: "short", day: "2-digit", month: "short" });
-  const statusDesc = (freshness: OrgWeatherSummary["shelters"][number]["weather"]["freshness"], providerStatus?: string) => {
-    if (!hi) return weatherStatusDescription(freshness, providerStatus);
-    if (freshness === "invalid") return "पूर्वानुमान डेटा सत्यापित नहीं हो सका।";
-    if (freshness === "stale") return "पूर्वानुमान पुराना है और अद्यतन की प्रतीक्षा में है।";
-    if (freshness === "unavailable") {
-      return providerStatus === "missing_coords"
-        ? "आश्रय स्थल के निर्देशांक दर्ज नहीं हैं। स्थल प्रबंधन में स्थान अद्यतन करें।"
-        : "मौसम जानकारी वर्तमान में अनुपलब्ध है।";
-    }
-    return "पूर्वानुमान अद्यतन है।";
-  };
+  const statusDesc = (freshness: OrgWeatherSummary["shelters"][number]["weather"]["freshness"], providerStatus?: string) =>
+    weatherStatusDescription(freshness, providerStatus, lang);
 
   const sorted = useMemo(
     () =>

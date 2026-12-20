@@ -2,7 +2,7 @@ export type SubmitFn = (
   op: string,
   fields?: Record<string, unknown>,
   form?: HTMLFormElement,
-) => Promise<void>;
+) => Promise<boolean>;
 
 export type InviteNotice = {
   token: string;

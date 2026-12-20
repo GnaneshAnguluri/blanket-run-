@@ -130,7 +130,7 @@ export function AttributionFooter({
   return (
     <div className="wx-attribution" role="contentinfo">
       <span>
-        <a href={url} target="_blank" rel="noreferrer">
+        <a href={url} target="_blank" rel="noopener noreferrer">
           {text}
         </a>
       </span>

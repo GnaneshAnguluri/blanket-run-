@@ -62,6 +62,12 @@ export const weatherConfigSchema = z
     {
       message: "Cold thresholds must satisfy critical <= high <= elevated",
     },
+  )
+  .refine(
+    (cfg) => cfg.coldThresholds.warmthGateC <= cfg.coldThresholds.warmthMinScoreC,
+    {
+      message: "warmthGateC must be <= warmthMinScoreC",
+    },
   );
 
 const RISK_SEVERITY_ORDER: Record<ColdRiskLevel, number> = {
@@ -109,7 +115,7 @@ export function buildWeatherMap(
   return map;
 }
 
-function loadSafeConfig(stored?: WeatherConfig): WeatherConfig {
+export function loadSafeConfig(stored?: WeatherConfig): WeatherConfig {
   if (!stored) return structuredClone(DEFAULT_WEATHER_CONFIG);
   try {
     return mergeWeatherConfig(DEFAULT_WEATHER_CONFIG, stored);
@@ -179,10 +185,18 @@ export async function buildOrgWeatherSummary(
   const rawRecords = (await store.listOrgWeather(s.scope)).filter((r) => r.scope === s.scope);
   const weatherMap = buildWeatherMap(rawRecords, config, now);
 
+  const orgUsableBlanketStock = computeOrgUsableBlanketStock(s);
   const views: ShelterWeatherView[] = visibleSites.map((site) => {
     const weather = weatherMap[site.id] ?? placeholderRecord(s.scope, site.id);
     const risk = assessShelterColdRisk(weather, config, now);
-    const recommendation = calculateShelterBlanketDemand(site, s, risk, config, now);
+    const recommendation = calculateShelterBlanketDemand(
+      site,
+      s,
+      risk,
+      config,
+      now,
+      orgUsableBlanketStock,
+    );
     const view: ShelterWeatherView = {
       siteId: site.id,
       siteName: site.name,
@@ -211,7 +225,7 @@ export async function buildOrgWeatherSummary(
     criticalCount: 0,
     highCount: 0,
     lastRefreshAt: null as number | null,
-    orgUsableBlanketStock: computeOrgUsableBlanketStock(s),
+    orgUsableBlanketStock,
   };
   for (const v of views) {
     stats[v.weather.freshness] += 1;

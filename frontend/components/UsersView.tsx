@@ -75,7 +75,7 @@ export function UsersView({
       })
       .catch((e: any) => {
         if (!activeReq) return;
-        setLoadError(e.message || t("Could not load users", "उपयोगकर्ता लोड नहीं हो सके"));
+        setLoadError(e.message || "Could not load users");
         setUsersData(fallbackUsersRef.current);
         setInvitesData(fallbackInvitesRef.current);
       })
@@ -188,14 +188,14 @@ export function UsersView({
             e.preventDefault();
             const f = values(e.currentTarget);
             const kind = siteKindForRole(editingUser.role);
-            await submit("user_update", {
+            const ok = await submit("user_update", {
               userId: editingUser.id,
               displayName: String(f.displayName || "").trim(),
               phone: String(f.phone || "").trim(),
               ...(kind ? { siteIds: editSiteIds } : {}),
               reason: String(f.reason || "").trim() || undefined,
             });
-            setEditingUser(null);
+            if (ok) setEditingUser(null);
           }}>
             <label>{t("Display name", "प्रदर्शित नाम")}<input name="displayName" defaultValue={editingUser.displayName} maxLength={80} required /></label>
             <label>{t("Phone", "फ़ोन")}<input name="phone" defaultValue={editingUser.phone || ""} maxLength={40} /></label>
@@ -242,9 +242,10 @@ export function UsersView({
           busy={busy}
           onCancel={() => setConfirmRoleOpen(false)}
           onConfirm={async () => {
-            await submit("user_role", { userId: roleUser.id, role: targetRole, siteIds: siteKindForRole(targetRole) ? roleSiteIds : [], reason: roleReason.trim() || undefined });
-            setConfirmRoleOpen(false);
-            setRoleUser(null);
+            if (await submit("user_role", { userId: roleUser.id, role: targetRole, siteIds: siteKindForRole(targetRole) ? roleSiteIds : [], reason: roleReason.trim() || undefined })) {
+              setConfirmRoleOpen(false);
+              setRoleUser(null);
+            }
           }}
         />
       )}
@@ -259,8 +260,9 @@ export function UsersView({
           busy={busy}
           onCancel={() => setStatusTarget(null)}
           onConfirm={async (reason) => {
-            await submit("user_status", { userId: statusTarget.user.id, status: statusTarget.nextStatus, reason });
-            setStatusTarget(null);
+            if (await submit("user_status", { userId: statusTarget.user.id, status: statusTarget.nextStatus, reason })) {
+              setStatusTarget(null);
+            }
           }}
         />
       )}

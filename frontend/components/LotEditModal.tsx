@@ -38,7 +38,7 @@ export function LotEditModal({
           const f = values(e.currentTarget);
           const reason = String(f.reason || "").trim();
           if (!reason) return;
-          await submit("lot_update", {
+          const ok = await submit("lot_update", {
             lot: lot.id,
             qty: Number(f.qty),
             condition: f.condition,
@@ -48,7 +48,7 @@ export function LotEditModal({
             notes: String(f.notes || "").trim(),
             reason,
           });
-          onClose();
+          if (ok) onClose();
         }}
       >
         <div className="pair">

@@ -103,7 +103,7 @@ export function ActiveRunCard({
         <a
           className="directions-link"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           href={`https://www.google.com/maps/search/?api=1&query=${target.lat},${target.lng}`}
         >
           {t("Directions", "दिशा-निर्देश")} <ArrowUpRight />

@@ -1,5 +1,4 @@
 import {
-  DEFAULT_WEATHER_CONFIG,
   type OrgWeatherSummary,
   type ShelterWeatherRecord,
   type WeatherConfig,
@@ -14,6 +13,7 @@ import { type WeatherStore, refreshOrgWeather } from "./persistence.ts";
 import {
   buildOrgWeatherSummary,
   buildWeatherMap,
+  loadSafeConfig,
   mergeWeatherConfig,
 } from "./service.ts";
 
@@ -29,7 +29,7 @@ export async function loadWeatherMatchContext(
     store.listOrgWeather(scope),
     store.getWeatherConfig(scope),
   ]);
-  const weatherConfig = storedConfig ?? DEFAULT_WEATHER_CONFIG;
+  const weatherConfig = loadSafeConfig(storedConfig);
   return {
     weatherMap: buildWeatherMap(records, weatherConfig, now),
     weatherConfig,
@@ -81,7 +81,7 @@ export async function handleWeatherConfig(
   if (s.scope !== p.scope) {
     throw new Problem("Outside your organization", 403);
   }
-  const base = (await store.getWeatherConfig(s.scope)) ?? DEFAULT_WEATHER_CONFIG;
+  const base = loadSafeConfig(await store.getWeatherConfig(s.scope));
   const next = mergeWeatherConfig(base, body as Partial<WeatherConfig>);
   await store.putWeatherConfig(s.scope, next);
   return { status: 200, config: next };
@@ -101,7 +101,7 @@ export async function dispatchWeatherRoute(params: {
     return handleWeatherGet(s, p, store, client.getMetrics());
   }
   if (path === "/api/weather/refresh" && method === "POST") {
-    return handleWeatherRefresh(s, p, store, client, Boolean(body?.force));
+    return handleWeatherRefresh(s, p, store, client, body?.force === true);
   }
   if (path === "/api/weather/config" && method === "POST") {
     return handleWeatherConfig(s, p, store, body ?? {});

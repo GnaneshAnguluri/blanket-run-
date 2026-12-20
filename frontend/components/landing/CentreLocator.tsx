@@ -119,7 +119,9 @@ export function CentreLocator() {
           iconAnchor: [size / 2, size / 2],
         }),
       });
-      marker.bindTooltip(c.name, { direction: "top", offset: [0, -14] });
+      const tooltipEl = document.createElement("span");
+      tooltipEl.textContent = c.name;
+      marker.bindTooltip(tooltipEl, { direction: "top", offset: [0, -14] });
       marker.on("click", () => {
         setSelectedId(c.id);
         itemRefs.current.get(c.id)?.scrollIntoView({ behavior: "smooth", block: "nearest" });

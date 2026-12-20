@@ -12,6 +12,7 @@ import {
   type State,
   active,
   clean,
+  isActiveLot,
   site,
   stock,
   sum,
@@ -116,7 +117,7 @@ export function DashboardView({
   const alerts = runs.filter((c) => c.surplus);
   const surplusTotal = sum(alerts, (c) => c.surplus);
   const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const held = sum(s.lots, (l) => (l.condition === "Needs wash" ? l.qty : 0));
+  const held = sum(s.lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
   const delivered = sum(s.lots, (l) => stock(s, l).delivered);
   const locationName = (id: string) => site(s, id)?.name || id;
 

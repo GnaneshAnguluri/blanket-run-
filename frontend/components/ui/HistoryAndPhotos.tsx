@@ -117,6 +117,7 @@ export function PhotoPreviewModal({
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let activeReq = true;
@@ -137,13 +138,20 @@ export function PhotoPreviewModal({
     return () => {
       activeReq = false;
     };
-  }, [photoKey, t]);
+  }, [photoKey, retryCount, t]);
 
   return (
     <Modal title={resolvedTitle} onClose={onClose} wide>
       <div className="photo-frame">
         {loading && <p>{t("Loading photo...", "फ़ोटो लोड हो रही है...")}</p>}
-        {error && <div className="warning">{error}</div>}
+        {error && (
+          <div className="warning between">
+            <span>{error}</span>
+            <button type="button" className="sm" onClick={() => setRetryCount((n) => n + 1)}>
+              {t("Retry", "पुनः प्रयास करें")}
+            </button>
+          </div>
+        )}
         {!loading && !error && src && (
           <img src={src} alt={resolvedTitle} className="preview-img" />
         )}

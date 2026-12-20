@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Person } from "../../../packages/shared";
 import type { OrgWeatherSummary, WeatherConfig, WeatherRefreshSummary } from "../../../packages/weather-types";
 import { fetchWeather, refreshWeather } from "../../api";
@@ -18,6 +18,13 @@ export function WeatherPage({ person }: { person: Person }) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshResult, setRefreshResult] = useState<WeatherRefreshSummary | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const isAdmin = person.role === "admin";
   const isCoordinator = person.role === "coordinator";
@@ -25,19 +32,22 @@ export function WeatherPage({ person }: { person: Person }) {
   const isManager = person.role === "point_manager";
 
   const load = useCallback(async () => {
+    const id = ++reqIdRef.current;
     setLoading(true);
     setError("");
     try {
       const res = await fetchWeather();
-      setSummary(res.summary);
+      if (mountedRef.current && id === reqIdRef.current) setSummary(res.summary);
     } catch (e: any) {
-      setError(e?.message || t("Could not load weather intelligence.", "मौसम जानकारी लोड नहीं हो सकी।"));
+      if (mountedRef.current && id === reqIdRef.current) {
+        setError(e?.message || "Could not load weather intelligence.");
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && id === reqIdRef.current) setLoading(false);
     }
-  }, [t]);
+  }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const handleRefresh = useCallback(async () => {
     if (!isAdmin || refreshing) return;
@@ -45,14 +55,18 @@ export function WeatherPage({ person }: { person: Person }) {
     setError("");
     try {
       const res = await refreshWeather(true);
+      if (!mountedRef.current) return;
       setRefreshResult(res.refresh);
-      setSummary((await fetchWeather()).summary);
+      const next = await fetchWeather();
+      if (mountedRef.current) setSummary(next.summary);
     } catch (e: any) {
-      setError(e?.message || t("Could not refresh weather forecasts.", "मौसम पूर्वानुमान ताज़ा नहीं हो सके।"));
+      if (mountedRef.current) {
+        setError(e?.message || "Could not refresh weather forecasts.");
+      }
     } finally {
-      setRefreshing(false);
+      if (mountedRef.current) setRefreshing(false);
     }
-  }, [isAdmin, refreshing, t]);
+  }, [isAdmin, refreshing]);
 
   const handleConfigSaved = useCallback(async (cfg: WeatherConfig) => {
     setSummary((prev) => (prev ? { ...prev, config: cfg } : prev));

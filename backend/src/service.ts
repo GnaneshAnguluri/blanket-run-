@@ -64,11 +64,37 @@ function stripPath(rawPath: string): string {
   return q >= 0 ? rawPath.slice(0, q) : rawPath;
 }
 
-function effectiveCedarOp(op: string, body: Record<string, unknown>): string {
-  if (op === "site_status" && body.status === "archived") {
-    return "site_archive";
+function effectiveCedarOp(
+  op: string,
+  body: Record<string, unknown>,
+  s: State,
+): string {
+  if (op === "site_status") {
+    if (body.status === "archived") return "site_archive";
+    const targetSite = s.sites.find((x) => x.id === body.site);
+    if (targetSite?.status === "archived") return "site_archive";
   }
   return op;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map(canonicalJson).join(",") + "]";
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return (
+    "{" +
+    keys
+      .map((k) => JSON.stringify(k) + ":" + canonicalJson(obj[k]))
+      .join(",") +
+    "}"
+  );
 }
 
 function stripInviteHash(
@@ -137,11 +163,11 @@ export async function request(
   if ((SYSTEM_OPS as readonly string[]).includes(op) && actor.role !== "system") {
     throw new Problem("Scheduled service only", 403);
   }
-  const cedarOp = effectiveCedarOp(op, body);
+  const cedarOp = effectiveCedarOp(op, body, s);
   authorize(actor, s, cedarOp);
 
   const k = hash(actor.id + ":" + key);
-  const digest = hash(JSON.stringify([path, body]));
+  const digest = hash(canonicalJson([path, body]));
   const replay = (r: Receipt) => {
     if (r.digest !== digest) {
       throw new Problem("Key already used for another action", 422);

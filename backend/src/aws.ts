@@ -33,6 +33,7 @@ import {
   assertPhotoAccess,
   assertSiteAccess,
   authorize,
+  parseCognitoGroups,
   resolvePrincipalFromJwt,
 } from "./auth.ts";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./service.ts";
 import {
   GUEST_SCOPE,
+  GUEST_USER,
   createCognitoUserSafely,
   ensureGuestIdentity,
   publicVolunteerSignup,
@@ -58,6 +60,7 @@ import {
   presignPhotoUpload,
   presignPhotoView,
   reencodePhotoToClean,
+  validateRawKeyOwnership,
 } from "./uploads.ts";
 import { OpenMeteoClient } from "./weather/client.ts";
 import { DynamoWeatherStore } from "./weather/dynamo-store.ts";
@@ -144,6 +147,25 @@ async function rows(pk: string) {
   return items;
 }
 
+const SCOPE_PART_RE = /^[\w-]{1,60}$/;
+
+function logError(context: string, err: unknown, requestId?: string): void {
+  const e = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number; requestId?: string };
+  } | null;
+  console.error(
+    JSON.stringify({
+      context,
+      error: e?.name || "Unknown",
+      code: e?.Code,
+      status: e?.$metadata?.httpStatusCode,
+      requestId: requestId || e?.$metadata?.requestId,
+    }),
+  );
+}
+
 function buildDiffTx(old: State, next: State): TxItems {
   const tx: TxItems = [
     {
@@ -156,6 +178,14 @@ function buildDiffTx(old: State, next: State): TxItems {
       },
     },
   ];
+  if (next.sites.length > old.sites.length) {
+    tx.push({
+      Put: {
+        TableName,
+        Item: { ...key("tenants", next.scope), scope: next.scope },
+      },
+    });
+  }
   for (const field of fields) {
     const prev = new Map(old[field].map((x) => [x.id, JSON.stringify(x)]));
     for (const data of next[field]) {
@@ -374,6 +404,7 @@ async function notify(message: string) {
 async function handleStream(records: any[]) {
   const ws = new ApiGatewayManagementApiClient({ endpoint: env.WS });
   const batchItemFailures: { itemIdentifier: string }[] = [];
+  const latestMetaByScope = new Map<string, { version: string; seq?: string }>();
 
   for (const r of records) {
     const seq = r.dynamodb?.SequenceNumber;
@@ -383,34 +414,11 @@ async function handleStream(records: any[]) {
       const scope = row.pk?.S;
       if (!scope) continue;
 
-      if (row.sk?.S === "meta") {
-        const clients = await rows("socket#" + scope);
-        await Promise.allSettled(
-          clients.map(async (x) => {
-            try {
-              await ws.send(
-                new PostToConnectionCommand({
-                  ConnectionId: x.sk,
-                  Data: Buffer.from(JSON.stringify({ version: row.version?.N })),
-                }),
-              );
-            } catch (e: any) {
-              if (e?.$metadata?.httpStatusCode === 410) {
-                await Promise.allSettled([
-                  ddb.send(new DeleteCommand({ TableName, Key: key(x.pk, x.sk) })),
-                  ddb.send(
-                    new DeleteCommand({
-                      TableName,
-                      Key: key("socketmap", x.sk),
-                    }),
-                  ),
-                ]);
-              } else {
-                console.error("WS push failed:", e?.name || "Unknown");
-              }
-            }
-          }),
-        );
+      if (row.sk?.S === "meta" && row.version?.N) {
+        const prev = latestMetaByScope.get(scope);
+        if (!prev || Number(row.version.N) >= Number(prev.version)) {
+          latestMetaByScope.set(scope, { version: row.version.N, seq });
+        }
       }
 
       const alert = row.data?.M?.alert?.N;
@@ -434,11 +442,49 @@ async function handleStream(records: any[]) {
           }),
         );
       }
-    } catch (e: any) {
-      console.error("Stream record error:", e?.name || "Unknown");
+    } catch (e: unknown) {
+      logError("stream_record", e);
       if (seq) batchItemFailures.push({ itemIdentifier: seq });
     }
   }
+
+  for (const [scope, { version, seq }] of latestMetaByScope.entries()) {
+    try {
+      const clients = await rows("socket#" + scope);
+      await Promise.allSettled(
+        clients.map(async (x) => {
+          try {
+            await ws.send(
+              new PostToConnectionCommand({
+                ConnectionId: x.sk,
+                Data: Buffer.from(JSON.stringify({ version })),
+              }),
+            );
+          } catch (e: any) {
+            if (e?.$metadata?.httpStatusCode === 410) {
+              await Promise.allSettled([
+                ddb.send(new DeleteCommand({ TableName, Key: key(x.pk, x.sk) })),
+                ddb.send(
+                  new DeleteCommand({
+                    TableName,
+                    Key: key("socketmap", x.sk),
+                  }),
+                ),
+              ]);
+            } else {
+              logError("ws_push", e);
+            }
+          }
+        }),
+      );
+    } catch (e: unknown) {
+      logError("stream_ws_fanout", e);
+      if (seq && !batchItemFailures.some((f) => f.itemIdentifier === seq)) {
+        batchItemFailures.push({ itemIdentifier: seq });
+      }
+    }
+  }
+
   return { batchItemFailures };
 }
 
@@ -451,8 +497,8 @@ async function handleQueue(records: any[]) {
       if (c?.surplus && !c.ack && String(c.alert) === alert) {
         await notify(scope + " · Run " + claim + " needs redirection");
       }
-    } catch (e: any) {
-      console.error("SQS record error:", e?.name || "Unknown");
+    } catch (e: unknown) {
+      logError("sqs_record", e);
       if (r.messageId) batchItemFailures.push({ itemIdentifier: r.messageId });
     }
   }
@@ -485,8 +531,8 @@ async function scheduled(job: string) {
           console.log(JSON.stringify({ event: "weather_refresh", ...summary }));
         }
       }
-    } catch (e: any) {
-      console.error("Scheduled job failed for tenant:", job, e?.name || "Unknown");
+    } catch (e: unknown) {
+      logError(`scheduled_${job}`, e);
     }
   }
 }
@@ -496,7 +542,7 @@ export async function handler(event: any) {
   if (event.Records?.[0]?.eventSource === "aws:dynamodb") {
     return handleStream(event.Records);
   }
-  if (event.Records) {
+  if (event.Records?.[0]?.eventSource === "aws:sqs") {
     return handleQueue(event.Records);
   }
 
@@ -518,7 +564,7 @@ export async function handler(event: any) {
         const { Attributes: a } = await ddb.send(
           new DeleteCommand({
             TableName,
-            Key: key("tickets", ticket),
+            Key: key("tickets", hash(ticket)),
             ReturnValues: "ALL_OLD",
           }),
         );
@@ -598,6 +644,9 @@ export async function handler(event: any) {
       if (!env.USER_POOL) throw new Problem("User pool unavailable", 500);
       const token = String(body.token || "");
       const username = validateUsername(String(body.username || ""));
+      if (username.toLowerCase() === GUEST_USER) {
+        throw new Problem("That username is reserved", 422);
+      }
       const password = String(body.password || "");
       validatePasswordStrength(password);
 
@@ -614,6 +663,9 @@ export async function handler(event: any) {
       const s = await db.read(lookup.scope);
       const inv = s.invitations.find((x) => x.id === lookup.invitationId);
       if (!inv) throw new Problem("Invitation not found.", 404);
+      if (s.users.some((u) => u.id === username)) {
+        throw new Problem("Username is already taken.", 409);
+      }
       const [orgId, cityCode] = inv.scope.split("#");
 
       await createCognitoUserSafely(cognito, {
@@ -643,8 +695,8 @@ export async function handler(event: any) {
               Username: username,
             }),
           );
-        } catch {
-          console.error("Failed to rollback Cognito user after invite race");
+        } catch (rollbackErr) {
+          logError("invite_cognito_rollback", rollbackErr, ctx?.requestId);
         }
         throw e;
       }
@@ -660,9 +712,21 @@ export async function handler(event: any) {
       | Record<string, unknown>
       | undefined;
     if (!jwt) throw new Problem("Unauthorized", 401);
-    const org = String(jwt["custom:orgId"] || "");
-    const city = String(jwt["custom:cityCode"] || "");
-    if (!org || !city) throw new Problem("Missing organization or city", 403);
+    if (jwt.token_use !== "id") throw new Problem("Invalid token type", 403);
+    const org = typeof jwt["custom:orgId"] === "string" ? jwt["custom:orgId"] : "";
+    const city =
+      typeof jwt["custom:cityCode"] === "string" ? jwt["custom:cityCode"] : "";
+    if (!SCOPE_PART_RE.test(org) || !SCOPE_PART_RE.test(city)) {
+      throw new Problem("Missing organization or city", 403);
+    }
+    const groups = parseCognitoGroups(jwt["cognito:groups"]);
+    if (groups.length === 0) throw new Problem("No assigned group", 403);
+    if (groups.length > 1) {
+      throw new Problem(
+        "Ambiguous role assignment. Contact an administrator.",
+        403,
+      );
+    }
     const scope = org + "#" + city;
     const s = await db.read(scope);
     const p: Person = resolvePrincipalFromJwt(jwt, s);
@@ -704,7 +768,7 @@ export async function handler(event: any) {
         new PutCommand({
           TableName,
           Item: {
-            ...key("tickets", ticket),
+            ...key("tickets", hash(ticket)),
             ttl: ttl(60),
             scope,
             userId: p.id,
@@ -739,7 +803,12 @@ export async function handler(event: any) {
           throw new Problem("This is another volunteer's run.", 403);
         }
         const needRow = s.needs.find((x) => x.id === claimRow.need);
-        if (!needRow || !isOpenNeed(needRow) || claimRow.status !== "En route") {
+        if (
+          !needRow ||
+          !isOpenNeed(needRow) ||
+          claimRow.status !== "En route" ||
+          claimRow.surplus > 0
+        ) {
           throw new Problem("Claim is not ready for delivery photo", 409);
         }
         targetSite = needRow.site;
@@ -779,35 +848,66 @@ export async function handler(event: any) {
         throw new Problem("Photo uploads are only permitted on intake or delivery", 422);
       }
       authorize(p, s, op);
-      if (Number(body.version) !== s.version) {
-        throw new Problem("Board changed. Review current quantities and try again.", 409);
-      }
-      if (op === "intake") {
-        assertSiteAccess(p, String(body.site || ""), "point");
-      } else {
-        const claimRow = s.claims.find((x: Claim) => x.id === String(body.claim || ""));
-        if (!claimRow || claimRow.status !== "En route" || claimRow.surplus > 0) {
-          throw new Problem("Claim is not ready for delivery photo", 409);
+      const reqKey = event.headers?.["idempotency-key"] || "";
+      const existingReceipt = reqKey
+        ? await db.receipt(scope, hash(p.id + ":" + reqKey))
+        : undefined;
+      if (!existingReceipt) {
+        if (Number(body.version) !== s.version) {
+          throw new Problem("Board changed. Review current quantities and try again.", 409);
         }
-        if (
-          !["admin", "coordinator"].includes(p.role) &&
-          claimRow.user !== p.id
-        ) {
-          throw new Problem("This is another volunteer's run.", 403);
+        const ownerSub = String(jwt.sub || p.id);
+        const rawKey = String(body.photo);
+        let expectedSite = "";
+        let shouldReencode = true;
+        if (op === "intake") {
+          expectedSite = String(body.site || "");
+          assertSiteAccess(p, expectedSite, "point");
+        } else {
+          const claimRow = s.claims.find((x: Claim) => x.id === String(body.claim || ""));
+          if (!claimRow || claimRow.status !== "En route" || claimRow.surplus > 0) {
+            throw new Problem("Claim is not ready for delivery photo", 409);
+          }
+          if (
+            !["admin", "coordinator"].includes(p.role) &&
+            claimRow.user !== p.id
+          ) {
+            throw new Problem("This is another volunteer's run.", 403);
+          }
+          const needRow = s.needs.find((x) => x.id === claimRow.need);
+          if (!needRow || !isOpenNeed(needRow)) {
+            throw new Problem("Review updated shelter needs first", 409);
+          }
+          expectedSite = needRow.site;
+          if ((needRow.lock ?? 0) > Date.now()) {
+            throw new Problem("Too many attempts. Wait five minutes.", 429);
+          }
+          if (hash(needRow.id + String(body.pin || "")) !== needRow.hash) {
+            // Defer to request() to persist failed attempt/lock without deleting raw photo.
+            shouldReencode = false;
+            delete body.photo;
+          }
+        }
+        if (shouldReencode) {
+          if (!validateRawKeyOwnership(rawKey, org, city, ownerSub)) {
+            throw new Problem("Wrong upload owner", 403);
+          }
+          if (rawKey.split("/")[3] !== expectedSite) {
+            throw new Problem("Photo site does not match target site", 403);
+          }
+          const reencoded = await reencodePhotoToClean(s3, {
+            bucket: Bucket,
+            rawKey,
+            expectedOrg: org,
+            expectedCity: city,
+            expectedOwnerSub: ownerSub,
+          });
+          body.photo = reencoded.cleanKey;
+          body.photoKey = reencoded.cleanKey;
+          const filePart = reencoded.cleanKey.split("/").at(-1) || "";
+          body.photoId = filePart.replace(/\.jpg$/, "") || crypto.randomUUID();
         }
       }
-      const ownerSub = String(jwt.sub || p.id);
-      const reencoded = await reencodePhotoToClean(s3, {
-        bucket: Bucket,
-        rawKey: String(body.photo),
-        expectedOrg: org,
-        expectedCity: city,
-        expectedOwnerSub: ownerSub,
-      });
-      body.photo = reencoded.cleanKey;
-      body.photoKey = reencoded.cleanKey;
-      const filePart = reencoded.cleanKey.split("/").at(-1) || "";
-      body.photoId = filePart.replace(/\.jpg$/, "") || crypto.randomUUID();
     }
 
     const needsWeather =
@@ -833,19 +933,6 @@ export async function handler(event: any) {
     );
 
     if (
-      body?.op === "site" &&
-      out.status < 300 &&
-      ["admin", "coordinator"].includes(p.role)
-    ) {
-      await ddb.send(
-        new PutCommand({
-          TableName,
-          Item: { ...key("tenants", scope), scope },
-        }),
-      );
-    }
-
-    if (
       env.USER_POOL &&
       out.status < 300 &&
       "user" in out &&
@@ -859,8 +946,8 @@ export async function handler(event: any) {
             username: out.user.id,
             nextRole: out.user.role,
           });
-        } catch (e: any) {
-          console.error("Cognito role sync failed:", e?.name || "Unknown");
+        } catch (e: unknown) {
+          logError("cognito_role_sync", e, ctx?.requestId);
         }
       } else if (body.op === "user_status") {
         try {
@@ -869,8 +956,8 @@ export async function handler(event: any) {
             username: out.user.id,
             enabled: out.user.status === "active",
           });
-        } catch (e: any) {
-          console.error("Cognito status sync failed:", e?.name || "Unknown");
+        } catch (e: unknown) {
+          logError("cognito_status_sync", e, ctx?.requestId);
         }
       }
     }
@@ -878,7 +965,7 @@ export async function handler(event: any) {
     return reply(out.status, out);
   } catch (e) {
     if (e instanceof Problem) return reply(e.status, { message: e.message });
-    console.error(e instanceof Error ? e.name : "Unknown error");
+    logError("handler", e, event?.requestContext?.requestId);
     return reply(500, { message: "Service unavailable. Retry shortly." });
   }
 }
