@@ -137,7 +137,7 @@ export function ShelterPriorityCard({
         </div>
         <div className="row">
           <StatusBadge label={badgeLabel} />
-          <StatusBadge label={freshness} />
+          {freshness !== "fresh" && <StatusBadge label={freshness} />}
         </div>
       </div>
 

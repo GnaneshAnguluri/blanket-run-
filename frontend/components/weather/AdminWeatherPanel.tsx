@@ -158,8 +158,8 @@ export function AdminWeatherPanel({
         <span className="wx-section-label">Org coverage</span>
         <div className="wx-kpis">
           <div className="wx-kpi"><small>Total</small><strong>{stats.total}</strong></div>
-          <div className="wx-kpi wx-kpi-ok"><small>Fresh</small><strong>{stats.fresh}</strong></div>
-          <div className="wx-kpi wx-kpi-warn"><small>Stale</small><strong>{stats.stale}</strong></div>
+          <div className="wx-kpi wx-kpi-ok"><small>Updated</small><strong>{stats.fresh}</strong></div>
+          <div className="wx-kpi wx-kpi-warn"><small>Outdated</small><strong>{stats.stale}</strong></div>
           <div className="wx-kpi"><small>Unavailable</small><strong>{stats.unavailable}</strong></div>
           <div className="wx-kpi wx-kpi-crit"><small>Invalid</small><strong>{stats.invalid}</strong></div>
           <div className="wx-kpi wx-kpi-crit"><small>Critical</small><strong>{stats.criticalCount}</strong></div>

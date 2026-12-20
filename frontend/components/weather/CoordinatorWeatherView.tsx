@@ -163,7 +163,7 @@ export function CoordinatorWeatherView({
                       <small>
                         {v.weather.providerStatus === "missing_coords"
                           ? "Missing coordinates — update site location"
-                          : v.weather.lastError || "Awaiting fresh forecast"}
+                          : v.weather.lastError || "Awaiting forecast"}
                       </small>
                     </td>
                   </tr>
@@ -185,7 +185,6 @@ export function CoordinatorWeatherView({
                 <tr>
                   <th>Shelter</th>
                   <th>Risk</th>
-                  <th>Freshness</th>
                   <th>Overnight</th>
                   <th>Hrs</th>
                   <th>Shortage</th>
@@ -202,7 +201,6 @@ export function CoordinatorWeatherView({
                       <tr className={selectedSiteId === v.siteId ? "wx-row-selected" : ""}>
                         <td><b>{v.siteName}</b><small>{v.ward}</small></td>
                         <td><RiskBadge level={v.risk.level} /></td>
-                        <td><FreshnessBadge freshness={v.weather.freshness} /></td>
                         <td>{fmtTemp(minT)}</td>
                         <td>{v.risk.coldExposureHours} h</td>
                         <td>{v.recommendation.currentShortage}</td>
@@ -218,7 +216,7 @@ export function CoordinatorWeatherView({
                       </tr>
                       {open && (
                         <tr>
-                          <td colSpan={8}>
+                          <td colSpan={7}>
                             <ul className="wx-list">
                               {v.risk.factors.map((f, i) => <li key={`f-${i}`}>{f}</li>)}
                               {v.recommendation.reasons.map((r, i) => <li key={`r-${i}`}>{r}</li>)}

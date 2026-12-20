@@ -106,9 +106,9 @@ export function RiskBadge({ level }: { level: ColdRiskLevel }) {
 }
 
 export function FreshnessBadge({ freshness }: { freshness: WeatherFreshness }) {
-  const labels: Record<WeatherFreshness, string> = {
-    fresh: "Fresh",
-    stale: "Stale",
+  if (freshness === "fresh") return null;
+  const labels: Record<Exclude<WeatherFreshness, "fresh">, string> = {
+    stale: "Outdated",
     unavailable: "Unavailable",
     invalid: "Invalid",
   };
