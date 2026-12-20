@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, Plus, UserPlus } from "lucide-react";
 import {
   type Invitation,
@@ -41,6 +41,10 @@ export function InvitationsPanel({
     action: "approve" | "reject" | "revoke";
   } | null>(null);
   const [copied, setCopied] = useState<"token" | "link" | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const safeInvites = Array.isArray(visibleInvites) ? visibleInvites : [];
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   const allowedInviteRoles: readonly Role[] = isAdmin
     ? roles
@@ -57,8 +61,9 @@ export function InvitationsPanel({
   async function copyText(text: string, which: "token" | "link") {
     try {
       await navigator.clipboard.writeText(text);
+      window.clearTimeout(copyTimerRef.current);
       setCopied(which);
-      setTimeout(() => setCopied(null), 2000);
+      copyTimerRef.current = window.setTimeout(() => setCopied(null), 2000);
     } catch {
       setCopied(null);
     }
@@ -154,9 +159,9 @@ export function InvitationsPanel({
 
         <article>
           <div className="panel-header">
-            <h2>{t("Invitations", "आमंत्रण")} <span className="count-pill">{visibleInvites.length}</span></h2>
+            <h2>{t("Invitations", "आमंत्रण")} <span className="count-pill">{safeInvites.length}</span></h2>
           </div>
-          {!visibleInvites.length ? (
+          {!safeInvites.length ? (
             <EmptyState title={t("No invitations yet", "अभी तक कोई आमंत्रण नहीं")} />
           ) : (
             <div className="table-wrap">
@@ -171,7 +176,8 @@ export function InvitationsPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleInvites.map((inv) => {
+                  {safeInvites.map((inv) => {
+                    const invSiteIds = Array.isArray(inv.siteIds) ? inv.siteIds : [];
                     const canApprove = isAdmin && inv.status === "pending";
                     const canReject = (inv.status === "pending" || inv.status === "approved") && (isAdmin || inv.role === "volunteer");
                     const canRevoke = (inv.status === "pending" || inv.status === "approved") && (isAdmin || (inv.role !== "admin" && inv.role !== "coordinator" && inv.createdBy === person.id));
@@ -180,7 +186,7 @@ export function InvitationsPanel({
                         <td><b>{inv.displayName}</b><small>{inv.email} · {t("by", "द्वारा")} {inv.createdBy}</small></td>
                         <td>
                           <StatusBadge label={roleName(inv.role)} tone={inv.role} />
-                          {inv.siteIds.length > 0 && <small>{siteNames(s.sites, inv.siteIds)}</small>}
+                          {invSiteIds.length > 0 && <small>{siteNames(s.sites, invSiteIds, t("All / None", "सभी / कोई नहीं"))}</small>}
                         </td>
                         <td><StatusBadge label={statusName(inv.status)} tone={inv.status} /></td>
                         <td className="tabular"><small>{formatLocaleDate(inv.expiresAt, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td>

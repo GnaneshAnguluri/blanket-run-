@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { Person } from "../../../packages/shared";
-import { isGuest, local, logout } from "../../api";
+import { local, logout, peekIsGuest } from "../../api";
 import { useI18n } from "../../i18n/context";
 import { ROLE_I18N, translateLookup } from "../../i18n/glossary";
 import { StatusBadge } from "./Primitives";
@@ -47,6 +47,7 @@ export function AppShell({
   onToggleHi,
   online,
   lowTempC,
+  lowTempSource,
   children,
 }: {
   routes: readonly NavRouteDef[];
@@ -60,6 +61,7 @@ export function AppShell({
   onToggleHi?: () => void;
   online: boolean;
   lowTempC?: number | null;
+  lowTempSource?: "open-meteo" | "legacy" | "sample";
   children: React.ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -83,6 +85,7 @@ export function AppShell({
 
   const visibleRoutes = routes.filter((r) => allowed[r.key]);
   const current = routes.find((r) => r.key === routeKey) || routes[0];
+  const guestSession = peekIsGuest();
   const scopeLabel = local ? t("South Delhi", "दक्षिण दिल्ली") : person.scope;
   const userName = person.displayName || person.id;
 
@@ -212,7 +215,7 @@ export function AppShell({
               <small>
                 {local
                   ? displayRole
-                  : isGuest()
+                  : guestSession
                     ? t("Guest sandbox", "अतिथि डेमो")
                     : displayRole}
                 {assignedSiteCount > 0
@@ -258,15 +261,17 @@ export function AppShell({
                 <span>
                   {lowTempC}°C {online ? t("low", "न्यूनतम") : t("sample", "नमूना")}
                 </span>
-                <a
-                  className="wx-top-src"
-                  href="https://open-meteo.com/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={t("Weather data by Open-Meteo.com", "Open-Meteo.com से मौसम डेटा")}
-                >
-                  Open-Meteo
-                </a>
+                {lowTempSource === "open-meteo" && (
+                  <a
+                    className="wx-top-src"
+                    href="https://open-meteo.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={t("Weather data by Open-Meteo.com", "Open-Meteo.com से मौसम डेटा")}
+                  >
+                    Open-Meteo
+                  </a>
+                )}
               </span>
             )}
             <ThemeToggleButton theme={theme} onToggle={toggleTheme} compact />

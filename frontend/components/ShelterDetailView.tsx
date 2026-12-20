@@ -13,6 +13,7 @@ import type { ShelterWeatherView } from "../../packages/weather-types";
 import { useI18n } from "../i18n/context";
 import { computeShelterPriorityData } from "./ShelterPriorityCard";
 import { ShelterWeatherPanel } from "./weather/ShelterWeatherPanel";
+import { useWeatherContext } from "./weather/weatherContext";
 import { EmptyState, HistoryList, StatusBadge } from "./Shared";
 
 type DetailTab =
@@ -50,29 +51,30 @@ export function ShelterDetailView({
   onNavigate: (key: string) => void;
 }) {
   const { t, hi, itemName, sizeName, formatLocaleDate } = useI18n();
+  const { weatherConfig } = useWeatherContext();
   const canPlanSupply = role === "admin" || role === "coordinator";
   const canEditSite = role === "admin" || role === "coordinator";
   const [tab, setTab] = useState<DetailTab>("overview");
-  const sh = s.sites.find((x) => x.id === siteId);
+  const sh = (s.sites ?? []).find((x) => x.id === siteId);
 
   const shelterClaims = useMemo(() => {
     if (!sh) return [];
-    const needIds = new Set(s.needs.filter((n) => n.site === sh.id).map((n) => n.id));
-    return s.claims.filter((c) => needIds.has(c.need));
+    const needIds = new Set((s.needs ?? []).filter((n) => n.site === sh.id).map((n) => n.id));
+    return (s.claims ?? []).filter((c) => needIds.has(c.need));
   }, [s.needs, s.claims, sh]);
 
   const nearbyPoints = useMemo(() => {
     if (!sh) return [];
     const valid = Number.isFinite(sh.lat) && Number.isFinite(sh.lng);
-    return s.sites
+    return (s.sites ?? [])
       .filter((x) => x.kind === "point" && isActiveSite(x))
       .map((pt) => {
-        const lots = s.lots.filter((l) => l.site === pt.id && clean(l) && stock(s, l).left > 0);
+        const lots = (s.lots ?? []).filter((l) => l.site === pt.id && clean(l) && stock(s, l).left > 0);
         const totalFree = lots.reduce((n, l) => n + stock(s, l).left, 0);
         const dist = valid && Number.isFinite(pt.lat) && Number.isFinite(pt.lng) ? distance(pt, sh) : null;
         return { pt, lots, totalFree, dist };
       })
-      .sort((a, b) => (a.dist ?? 9999) - (b.dist ?? 9999));
+      .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity));
   }, [s.sites, s.lots, sh]);
 
   if (!sh) {
@@ -84,7 +86,7 @@ export function ShelterDetailView({
     );
   }
 
-  const data = computeShelterPriorityData(sh, s, weatherView);
+  const data = computeShelterPriorityData(sh, s, weatherView, weatherConfig);
 
   return (
     <div className="stack">
@@ -188,7 +190,7 @@ export function ShelterDetailView({
                 <div className="op-item" key={pt.id}>
                   <div className="between">
                     <b>{pt.name}</b>
-                    <small className="tabular">{dist !== null ? `${dist.toFixed(1)} km` : t("Distance unavailable", "दूरी अनुपलब्ध")}</small>
+                    <small className="tabular">{dist !== null ? `${dist.toFixed(1)} ${t("km straight-line", "किमी सीधी दूरी")}` : t("Distance unavailable", "दूरी अनुपलब्ध")}</small>
                   </div>
                   <small>
                     {pt.ward} · {hi ? `${totalFree} अनारक्षित स्वच्छ वस्तुएँ` : `${totalFree} unallocated clean items`}
@@ -290,7 +292,7 @@ export function ShelterDetailView({
                     <tr key={pt.id}>
                       <td><b>{pt.name}</b></td>
                       <td>{pt.ward}</td>
-                      <td className="tabular">{dist !== null ? `${dist.toFixed(1)} km` : t("Unavailable", "अनुपलब्ध")}</td>
+                      <td className="tabular">{dist !== null ? `${dist.toFixed(1)} ${t("km straight-line", "किमी सीधी दूरी")}` : t("Unavailable", "अनुपलब्ध")}</td>
                       <td className="tabular">{totalFree}</td>
                       <td><small>{breakdown || t("None", "कोई नहीं")}</small></td>
                     </tr>

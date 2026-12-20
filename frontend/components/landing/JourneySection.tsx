@@ -92,7 +92,7 @@ export function JourneySection({
 
         <div
           className="lp-stage-card"
-          aria-live="polite"
+          aria-live={autoPlay ? "off" : "polite"}
           style={{ ["--step-accent" as string]: current.accent }}
         >
           <div className="lp-stage-head">
@@ -115,7 +115,7 @@ export function JourneySection({
                 onClick={onToggleAutoPlay}
               >
                 {autoPlay ? <Pause /> : <Play />}
-                <span>{autoPlay ? t("Pause cycle", "रोकें") : t("Auto-play", "स्वतः चलें")}</span>
+                <span>{autoPlay ? t("Pause", "रोकें") : t("Auto-play", "स्वतः चलें")}</span>
               </button>
               <button type="button" className="sm" onClick={() => stepBy(-1)}>
                 <ArrowLeft />

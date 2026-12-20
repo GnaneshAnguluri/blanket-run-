@@ -37,10 +37,20 @@ export function siteKindForRole(role: Role): "point" | "shelter" | null {
   return null;
 }
 
-export function siteNames(sites: Site[], ids: string[]): string {
-  if (!ids.length) return "All / None";
-  const map = new Map(sites.map((x) => [x.id, x.name]));
-  return ids.map((id) => map.get(id) || id).join(", ");
+export function formatCoord(n: unknown): string {
+  return typeof n === "number" && Number.isFinite(n) ? n.toFixed(4) : "—";
+}
+
+export function siteNames(
+  sites: Site[] | undefined,
+  ids: string[] | undefined,
+  emptyLabel = "All / None",
+): string {
+  const safeIds = Array.isArray(ids) ? ids : [];
+  if (!safeIds.length) return emptyLabel;
+  const safeSites = Array.isArray(sites) ? sites : [];
+  const map = new Map(safeSites.map((x) => [x.id, x.name]));
+  return safeIds.map((id) => map.get(id) || id).join(", ");
 }
 
 export type SelectOption = string | { value: string; label: string };
@@ -103,7 +113,9 @@ export function SiteCheckboxList({
   onChange: (next: string[]) => void;
 }) {
   const { t, statusName } = useI18n();
-  const options = sites.filter((x) => x.kind === kind);
+  const safeSites = Array.isArray(sites) ? sites : [];
+  const safeSelected = Array.isArray(selected) ? selected : [];
+  const options = safeSites.filter((x) => x.kind === kind);
   if (!options.length) {
     return (
       <small>
@@ -115,9 +127,9 @@ export function SiteCheckboxList({
   }
   const toggle = (id: string) => {
     onChange(
-      selected.includes(id)
-        ? selected.filter((x) => x !== id)
-        : [...selected, id],
+      safeSelected.includes(id)
+        ? safeSelected.filter((x) => x !== id)
+        : [...safeSelected, id],
     );
   };
   return (
@@ -126,7 +138,7 @@ export function SiteCheckboxList({
         <label key={x.id} className="checkbox-row">
           <input
             type="checkbox"
-            checked={selected.includes(x.id)}
+            checked={safeSelected.includes(x.id)}
             onChange={() => toggle(x.id)}
           />
           <span>
@@ -184,7 +196,7 @@ export function PasswordInput({
         <button
           type="button"
           className="pw-toggle"
-          aria-label={visible ? `${t("Hide", "छिपाएं")} ${label}` : `${t("Show", "दिखाएं")} ${label}`}
+          aria-label={visible ? t(`Hide ${label}`, `${label} छिपाएं`) : t(`Show ${label}`, `${label} दिखाएं`)}
           onClick={() => setVisible((v) => !v)}
           disabled={disabled}
         >

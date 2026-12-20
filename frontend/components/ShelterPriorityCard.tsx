@@ -7,10 +7,13 @@ import {
   active,
   demand,
   effectiveNeedPriority,
-  needState,
+  isOpenNeed,
   sum,
 } from "../../packages/shared";
-import type { ShelterWeatherView } from "../../packages/weather-types";
+import type {
+  ShelterWeatherView,
+  WeatherConfig,
+} from "../../packages/weather-types";
 import { useI18n } from "../i18n/context";
 import { StatusBadge } from "./Shared";
 import { weatherStatusLabel } from "./ui/labels";
@@ -36,31 +39,40 @@ export function computeShelterPriorityData(
   sh: Site,
   s: State,
   weatherView?: ShelterWeatherView,
+  weatherConfig?: WeatherConfig,
 ): ShelterPriorityData {
-  const openNeeds = s.needs.filter(
-    (n) => n.site === sh.id && needState(n) !== "cancelled",
-  );
+  const needs = s.needs ?? [];
+  const claims = s.claims ?? [];
+  const openNeeds = needs.filter((n) => n.site === sh.id && isOpenNeed(n));
   const needIds = new Set(openNeeds.map((n) => n.id));
-  const activeRunCount = s.claims.filter(
+  const activeRunCount = claims.filter(
     (c) => active(c) && needIds.has(c.need),
   ).length;
+  const wxMap = weatherView?.weather
+    ? { [sh.id]: weatherView.weather }
+    : undefined;
 
   const approvedDemand = sum(openNeeds, (n) => n.qty);
   const delivered = sum(openNeeds, (n) => demand(s, n).delivered);
   const reserved = sum(openNeeds, (n) => demand(s, n).reserved);
   const incoming = sum(openNeeds, (n) => demand(s, n).incoming);
-  const currentShortage = sum(openNeeds, (n) => demand(s, n).gap);
+  const shortage = sum(openNeeds, (n) => demand(s, n).gap);
   const forecastExtra = weatherView?.recommendation.suggestedAdditional ?? 0;
-  const totalDemand = approvedDemand + forecastExtra;
-  const shortage = currentShortage + forecastExtra;
+  const totalDemand = approvedDemand;
   const coveragePct =
     totalDemand > 0 ? Math.min(100, Math.round((100 * delivered) / totalDemand)) : null;
 
   const topNeedPriority = openNeeds.some(
-    (n) => effectiveNeedPriority(s, n) === "Critical" && demand(s, n).gap > 0,
+    (n) =>
+      effectiveNeedPriority(s, n, wxMap, weatherConfig) === "Critical" &&
+      demand(s, n).gap > 0,
   )
     ? "Critical"
-    : openNeeds.some((n) => effectiveNeedPriority(s, n) === "High" && demand(s, n).gap > 0)
+    : openNeeds.some(
+          (n) =>
+            effectiveNeedPriority(s, n, wxMap, weatherConfig) === "High" &&
+            demand(s, n).gap > 0,
+        )
       ? "High"
       : openNeeds.length > 0
         ? "Normal"
@@ -104,11 +116,13 @@ export function ShelterPriorityCard({
     null;
 
   const badgeLabel =
-    data.topNeedPriority !== "None"
-      ? data.topNeedPriority
-      : riskLevel === "Critical" || riskLevel === "High"
-        ? riskLevel
-        : sh.status ?? "active";
+    data.topNeedPriority === "Critical" || riskLevel === "Critical"
+      ? "Critical"
+      : data.topNeedPriority === "High" || riskLevel === "High"
+        ? "High"
+        : data.topNeedPriority !== "None"
+          ? data.topNeedPriority
+          : sh.status ?? "active";
 
   const shortageLabel =
     data.shortage >= 20
@@ -161,14 +175,14 @@ export function ShelterPriorityCard({
           <small>{sh.occupancy != null ? t("Current count", "वर्तमान संख्या") : t("Update in Sites", "स्थल प्रबंधन में दर्ज करें")}</small>
         </div>
         <div>
-          <small>{t("Estimated demand", "अनुमानित माँग")}</small>
+          <small>{t("Approved demand (all items)", "स्वीकृत माँग (सभी वस्तुएँ)")}</small>
           <b className="tabular">{data.totalDemand}</b>
           <small>
             {data.forecastExtra > 0
               ? hi
-                ? `${data.approvedDemand} स्वीकृत + ${data.forecastExtra} पूर्वानुमान`
-                : `${data.approvedDemand} approved + ${data.forecastExtra} forecast`
-              : t("Approved requests", "स्वीकृत अनुरोध")}
+                ? `कंबल पूर्वानुमान अतिरिक्त: +${data.forecastExtra}`
+                : `Blanket forecast extra: +${data.forecastExtra}`
+              : t("Open approved requests", "खुले स्वीकृत अनुरोध")}
           </small>
         </div>
         <div>

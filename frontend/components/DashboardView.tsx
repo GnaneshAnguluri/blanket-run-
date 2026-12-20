@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,8 +17,6 @@ import {
   stock,
   sum,
 } from "../../packages/shared";
-import type { OrgWeatherSummary } from "../../packages/weather-types";
-import { fetchWeather } from "../api";
 import { useI18n } from "../i18n/context";
 import WinterMap from "../Map";
 import type { SubmitFn } from "./AdminViews";
@@ -32,6 +30,7 @@ import {
 import { ShelterDetailView } from "./ShelterDetailView";
 import { ShelterPriorityQueue } from "./ShelterPriorityQueue";
 import { EmptyState, MetricSummary, StatusBadge, plural } from "./Shared";
+import { useWeatherContext } from "./weather/weatherContext";
 
 export function DashboardView({
   s,
@@ -51,28 +50,34 @@ export function DashboardView({
 }) {
   const { t, hi, itemName } = useI18n();
   const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
-  const [weatherSummary, setWeatherSummary] = useState<OrgWeatherSummary | null>(null);
+  const { summary: weatherSummary, error: weatherError, reload: reloadWeather } = useWeatherContext();
 
-  const role = person?.role ?? "admin";
+  const role = person?.role;
+  if (!role) {
+    return (
+      <EmptyState
+        title={t("Role unavailable", "भूमिका अनुपलब्ध")}
+        description={t(
+          "Your account role could not be verified. Please sign in again.",
+          "आपके खाते की भूमिका सत्यापित नहीं हो सकी। कृपया पुनः साइन इन करें।",
+        )}
+      />
+    );
+  }
+
   const canReadWeather = role !== "volunteer";
-
-  useEffect(() => {
-    if (!canReadWeather) return;
-    let mounted = true;
-    fetchWeather()
-      .then((res) => {
-        if (mounted) setWeatherSummary(res.summary);
-      })
-      .catch(() => {
-        if (mounted) setWeatherSummary(null);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [canReadWeather, s.version]);
+  const weatherBanner =
+    canReadWeather && weatherError ? (
+      <div className="warning between" role="alert">
+        <span>{weatherError}</span>
+        <button type="button" className="sm" onClick={() => void reloadWeather()}>
+          {t("Retry weather", "मौसम पुनः लोड करें")}
+        </button>
+      </div>
+    ) : null;
 
   if (selectedShelterId) {
-    const wxView = weatherSummary?.shelters.find((v) => v.siteId === selectedShelterId);
+    const wxView = (weatherSummary?.shelters ?? []).find((v) => v.siteId === selectedShelterId);
     return (
       <ShelterDetailView
         s={s}
@@ -90,12 +95,15 @@ export function DashboardView({
   }
   if (role === "shelter_staff") {
     return (
-      <ShelterStaffDashboard
-        s={s}
-        weatherSummary={weatherSummary}
-        onSelectShelter={setSelectedShelterId}
-        onNavigate={onNavigate}
-      />
+      <div className="stack">
+        {weatherBanner}
+        <ShelterStaffDashboard
+          s={s}
+          weatherSummary={weatherSummary}
+          onSelectShelter={setSelectedShelterId}
+          onNavigate={onNavigate}
+        />
+      </div>
     );
   }
   if (role === "volunteer" && person) {
@@ -103,26 +111,34 @@ export function DashboardView({
   }
   if (role === "admin") {
     return (
-      <AdminDashboard
-        s={s}
-        weatherSummary={weatherSummary}
-        onNavigate={onNavigate}
-      />
+      <div className="stack">
+        {weatherBanner}
+        <AdminDashboard
+          s={s}
+          weatherSummary={weatherSummary}
+          onNavigate={onNavigate}
+        />
+      </div>
     );
   }
 
   // Coordinator operational dashboard
-  const runs = s.claims.filter(active);
+  const lots = s.lots ?? [];
+  const needs = s.needs ?? [];
+  const claims = s.claims ?? [];
+  const runs = claims.filter(active);
   const moving = runs.filter((c) => c.status !== "Reserved");
   const alerts = runs.filter((c) => c.surplus);
+  const alertUsers = [...new Set(alerts.map((c) => c.user))];
   const surplusTotal = sum(alerts, (c) => c.surplus);
-  const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const held = sum(s.lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
-  const delivered = sum(s.lots, (l) => stock(s, l).delivered);
+  const available = sum(lots, (l) => (clean(l) ? stock(s, l).left : 0));
+  const held = sum(lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
+  const delivered = sum(lots, (l) => stock(s, l).delivered);
   const locationName = (id: string) => site(s, id)?.name || id;
 
   return (
     <div className="stack">
+      {weatherBanner}
       {!!alerts.length && (
         <div className="alert-bar" role="status">
           <div className="alert-bar-copy">
@@ -133,7 +149,7 @@ export function DashboardView({
                   ? `${surplusTotal} अतिरिक्त वस्तुओं को पुनः निर्देशित करने की आवश्यकता है`
                   : `${surplusTotal} surplus ${surplusTotal === 1 ? "item" : "items"} need redirection`}
               </b>{" "}
-              ({alerts.map((c) => c.user).join(", ")})
+              ({alertUsers.join(", ")})
             </span>
           </div>
           {isRunner && (
@@ -186,8 +202,8 @@ export function DashboardView({
           </div>
           <div className="scroll-body">
             {runs.map((c) => {
-              const l = s.lots.find((x) => x.id === c.lot);
-              const n = s.needs.find((x) => x.id === c.need);
+              const l = lots.find((x) => x.id === c.lot);
+              const n = needs.find((x) => x.id === c.need);
               return (
                 <section className="op-item" key={c.id}>
                   <div className="between">

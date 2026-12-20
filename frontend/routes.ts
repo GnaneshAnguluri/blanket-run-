@@ -114,6 +114,12 @@ export function resolveRoute(pathname: string, search = ""): RouteResolution {
 export function sanitizeNextPath(next: string | null | undefined): string {
   if (!next || typeof next !== "string") return "/app";
   if (!next.startsWith("/app")) return "/app";
-  if (next.startsWith("//") || next.includes("://")) return "/app";
+  if (next.includes("\\") || next.includes("//") || next.includes("://")) return "/app";
+  if (/[\u0000-\u001f\u007f]/.test(next)) return "/app";
+  const qIdx = next.indexOf("?");
+  const hIdx = next.indexOf("#");
+  const cut = qIdx === -1 ? hIdx : hIdx === -1 ? qIdx : Math.min(qIdx, hIdx);
+  const pathnameOnly = cut === -1 ? next : next.slice(0, cut);
+  if (resolveRoute(pathnameOnly).kind !== "app") return "/app";
   return next;
 }

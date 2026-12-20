@@ -8,6 +8,11 @@ import {
   type Site,
   type State,
 } from "../packages/shared";
+import type {
+  ShelterWeatherRecord,
+  WeatherConfig,
+} from "../packages/weather-types";
+import { useWeatherContext } from "./components/weather/weatherContext";
 
 export type MapFilter = "all" | "critical" | "hubs" | "runs";
 
@@ -16,16 +21,23 @@ export default function WinterMap({
   tall,
   filter = "all",
   onSelectSite,
+  weatherMap: weatherMapProp,
+  weatherConfig: weatherConfigProp,
 }: {
   s: State;
   tall?: boolean;
   filter?: MapFilter;
   onSelectSite?: (site: Site) => void;
+  weatherMap?: Record<string, ShelterWeatherRecord>;
+  weatherConfig?: WeatherConfig;
 }) {
+  const wx = useWeatherContext();
+  const weatherMap = weatherMapProp ?? wx.weatherMap;
+  const weatherConfig = weatherConfigProp ?? wx.weatherConfig;
   const div = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
-  const fittedCountRef = useRef(0);
+  const fittedSigRef = useRef("");
   const selectRef = useRef(onSelectSite);
   selectRef.current = onSelectSite;
 
@@ -78,7 +90,7 @@ export default function WinterMap({
       ro.disconnect();
       mapRef.current = null;
       layerRef.current = null;
-      fittedCountRef.current = 0;
+      fittedSigRef.current = "";
       try {
         map.stop();
         map.remove();
@@ -94,41 +106,49 @@ export default function WinterMap({
     if (!map || !layer) return;
 
     layer.clearLayers();
-    const siteMap = new Map(s.sites.map((x) => [x.id, x]));
+    const sites = s.sites ?? [];
+    const claims = s.claims ?? [];
+    const lots = s.lots ?? [];
+    const needs = s.needs ?? [];
+    const siteMap = new Map(sites.map((x) => [x.id, x]));
     const pos = (id: string): L.LatLngTuple | null => {
       const x = siteMap.get(id);
       if (!x || !Number.isFinite(x.lat) || !Number.isFinite(x.lng)) return null;
       return [x.lat, x.lng];
     };
 
-    if (s.sites.length > 0 && fittedCountRef.current !== s.sites.length) {
-      const coords = s.sites
-        .map((x) => pos(x.id))
-        .filter((p): p is L.LatLngTuple => p !== null);
-      if (coords.length > 0) {
-        map.fitBounds(coords, {
-          paddingTopLeft: [64, 42],
-          paddingBottomRight: [64, 46],
-          maxZoom: 13,
-        });
-        fittedCountRef.current = s.sites.length;
-      }
+    const coords = sites
+      .map((x) => pos(x.id))
+      .filter((p): p is L.LatLngTuple => p !== null);
+    const coordSig = coords.map((p) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`).join("|");
+    if (coords.length > 0 && fittedSigRef.current !== coordSig) {
+      map.fitBounds(coords, {
+        paddingTopLeft: [64, 42],
+        paddingBottomRight: [64, 46],
+        maxZoom: 13,
+      });
+      fittedSigRef.current = coordSig;
     }
 
-    const activeClaims = s.claims.filter(active);
+    const activeClaims = claims.filter(active);
     const activeSiteIds = new Set<string>();
     for (const c of activeClaims) {
-      const lot = s.lots.find((x) => x.id === c.lot);
-      const need = s.needs.find((x) => x.id === c.need);
+      const lot = lots.find((x) => x.id === c.lot);
+      const need = needs.find((x) => x.id === c.need);
       if (lot) activeSiteIds.add(lot.site);
       if (need) activeSiteIds.add(need.site);
     }
 
+    const isCriticalNeed = (n: (typeof needs)[number]) =>
+      effectiveNeedPriority(s, n, weatherMap, weatherConfig) === "Critical" &&
+      demand(s, n).gap > 0;
+
     if (filter === "all" || filter === "runs" || filter === "critical") {
       for (const c of activeClaims) {
-        const lot = s.lots.find((x) => x.id === c.lot);
-        const need = s.needs.find((x) => x.id === c.need);
+        const lot = lots.find((x) => x.id === c.lot);
+        const need = needs.find((x) => x.id === c.need);
         if (!lot || !need) continue;
+        if (filter === "critical" && !isCriticalNeed(need)) continue;
         const a = pos(lot.site);
         const b = pos(need.site);
         if (!a || !b) continue;
@@ -141,7 +161,7 @@ export default function WinterMap({
       }
     }
 
-    const sitesWithPos = s.sites
+    const sitesWithPos = sites
       .map((x) => ({ x, point: pos(x.id) }))
       .filter(
         (entry): entry is { x: Site; point: L.LatLngTuple } =>
@@ -151,15 +171,7 @@ export default function WinterMap({
         if (filter === "hubs") return x.kind === "point";
         if (filter === "runs") return activeSiteIds.has(x.id);
         if (filter === "critical") {
-          return (
-            x.kind === "point" ||
-            s.needs.some(
-              (n) =>
-                n.site === x.id &&
-                effectiveNeedPriority(s, n) === "Critical" &&
-                demand(s, n).gap > 0,
-            )
-          );
+          return x.kind === "point" || needs.some((n) => n.site === x.id && isCriticalNeed(n));
         }
         return true;
       });
@@ -175,12 +187,7 @@ export default function WinterMap({
       const { x, point } = sitesWithPos[i];
       const status = x.status ?? "active";
       const isPoint = x.kind === "point";
-      const urgent = s.needs.some(
-        (n) =>
-          n.site === x.id &&
-          effectiveNeedPriority(s, n) === "Critical" &&
-          demand(s, n).gap > 0,
-      );
+      const urgent = needs.some((n) => n.site === x.id && isCriticalNeed(n));
       const classes = [
         "marker",
         isPoint ? "point" : urgent ? "urgent" : "home",
@@ -237,7 +244,7 @@ export default function WinterMap({
       });
       marker.addTo(layer);
     }
-  }, [s.sites, s.claims, s.needs, s.lots, filter]);
+  }, [s.sites, s.claims, s.needs, s.lots, s.low, weatherMap, weatherConfig, filter]);
 
   return (
     <div

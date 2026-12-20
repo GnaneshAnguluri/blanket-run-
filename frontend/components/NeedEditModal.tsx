@@ -7,9 +7,15 @@ import {
   priorityModes,
   site,
 } from "../../packages/shared";
+import {
+  DEFAULT_WEATHER_CONFIG,
+  type ShelterWeatherRecord,
+  type WeatherConfig,
+} from "../../packages/weather-types";
 import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { Modal, Select, values } from "./Shared";
+import { useWeatherContext } from "./weather/weatherContext";
 
 export function NeedEditModal({
   s,
@@ -17,16 +23,24 @@ export function NeedEditModal({
   busy,
   submit,
   onClose,
+  weatherMap: weatherMapProp,
+  weatherConfig: weatherConfigProp,
 }: {
   s: State;
   need: Need;
   busy: boolean;
   submit: SubmitFn;
   onClose: () => void;
+  weatherMap?: Record<string, ShelterWeatherRecord>;
+  weatherConfig?: WeatherConfig;
 }) {
   const { t, hi, itemName, statusName } = useI18n();
+  const wx = useWeatherContext();
+  const weatherMap = weatherMapProp ?? wx.weatherMap;
+  const weatherConfig = weatherConfigProp ?? wx.weatherConfig;
+  const { highMinC, criticalMinC } = (weatherConfig ?? DEFAULT_WEATHER_CONFIG).coldThresholds;
   const [editPreview, setEditPreview] = useState(demand(s, need).extra);
-  const resolved = effectiveNeedPriority(s, need);
+  const resolved = effectiveNeedPriority(s, need, weatherMap, weatherConfig);
   const priorityOptions = priorityModes.map((p) => ({
     value: p,
     label: statusName(p),
@@ -83,8 +97,8 @@ export function NeedEditModal({
           />
           <small className="mt-4">
             {hi
-              ? `स्वतः आश्रय स्थल के मौसम से सामान्य, उच्च (≤6°C), या गंभीर (≤4°C) चुनता है${need.priority === "Auto" ? ` (वर्तमान में ${statusName(resolved)})।` : "।"}`
-              : `Auto picks Normal, High (≤6°C), or Critical (≤4°C) from shelter weather${need.priority === "Auto" ? ` (currently ${resolved}).` : "."}`}
+              ? `स्वतः आश्रय स्थल के मौसम से सामान्य, उच्च (≤${highMinC}°C), या गंभीर (≤${criticalMinC}°C) चुनता है${need.priority === "Auto" ? ` (वर्तमान में ${statusName(resolved)})।` : "।"}`
+              : `Auto picks Normal, High (≤${highMinC}°C), or Critical (≤${criticalMinC}°C) from shelter weather${need.priority === "Auto" ? ` (currently ${resolved}).` : "."}`}
           </small>
         </div>
         <label className="checkbox-row">

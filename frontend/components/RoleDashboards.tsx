@@ -7,7 +7,7 @@ import {
   clean,
   demand,
   isActiveLot,
-  needState,
+  isOpenNeed,
   site,
   stock,
   sum,
@@ -19,6 +19,7 @@ import {
   computeShelterPriorityData,
 } from "./ShelterPriorityCard";
 import { EmptyState, MetricSummary, StatusBadge } from "./Shared";
+import { useWeatherContext } from "./weather/weatherContext";
 
 export function PointManagerDashboard({
   s,
@@ -28,15 +29,17 @@ export function PointManagerDashboard({
   onNavigate: (key: string) => void;
 }) {
   const { t } = useI18n();
-  const usable = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const reserved = sum(s.lots, (l) => (isActiveLot(l) ? stock(s, l).reserved : 0));
-  const needsWash = sum(s.lots, (l) =>
+  const lots = s.lots ?? [];
+  const sites = s.sites ?? [];
+  const usable = sum(lots, (l) => (clean(l) ? stock(s, l).left : 0));
+  const reserved = sum(lots, (l) => (isActiveLot(l) ? stock(s, l).reserved : 0));
+  const needsWash = sum(lots, (l) =>
     isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0,
   );
-  const damaged = sum(s.lots, (l) =>
+  const damaged = sum(lots, (l) =>
     isActiveLot(l) && l.condition === "Damaged" ? l.qty : 0,
   );
-  const points = s.sites.filter((x) => x.kind === "point");
+  const points = sites.filter((x) => x.kind === "point");
 
   return (
     <div className="stack">
@@ -69,7 +72,7 @@ export function PointManagerDashboard({
               </thead>
               <tbody>
                 {points.map((pt) => {
-                  const ptLots = s.lots.filter((l) => l.site === pt.id && isActiveLot(l));
+                  const ptLots = lots.filter((l) => l.site === pt.id && isActiveLot(l));
                   const ptClean = sum(ptLots, (l) => (clean(l) ? stock(s, l).left : 0));
                   const ptWash = sum(ptLots, (l) => (l.condition === "Needs wash" ? l.qty : 0));
                   return (
@@ -102,7 +105,10 @@ export function ShelterStaffDashboard({
   onNavigate: (key: string) => void;
 }) {
   const { t, hi } = useI18n();
-  const shelters = s.sites.filter((x) => x.kind === "shelter");
+  const { weatherConfig } = useWeatherContext();
+  const sites = s.sites ?? [];
+  const needs = s.needs ?? [];
+  const shelters = sites.filter((x) => x.kind === "shelter");
   const wxMap = new Map((weatherSummary?.shelters ?? []).map((v) => [v.siteId, v]));
 
   return (
@@ -119,7 +125,7 @@ export function ShelterStaffDashboard({
       ) : (
         <div className="grid two">
           {shelters.map((sh) => {
-            const data = computeShelterPriorityData(sh, s, wxMap.get(sh.id));
+            const data = computeShelterPriorityData(sh, s, wxMap.get(sh.id), weatherConfig);
             return (
               <ShelterPriorityCard
                 key={sh.id}
@@ -138,7 +144,7 @@ export function ShelterStaffDashboard({
           <small>{t("Live values from current requests", "वर्तमान अनुरोधों से लाइव आँकड़े")}</small>
         </div>
         {shelters.map((sh) => {
-          const open = s.needs.filter((n) => n.site === sh.id && needState(n) !== "cancelled");
+          const open = needs.filter((n) => n.site === sh.id && isOpenNeed(n));
           const incoming = sum(open, (n) => demand(s, n).incoming);
           const gap = sum(open, (n) => demand(s, n).gap);
           return (
@@ -172,8 +178,11 @@ export function VolunteerDashboard({
   onNavigate: (key: string) => void;
 }) {
   const { t, itemName } = useI18n();
-  const mine = s.claims.filter((c) => active(c) && c.user === person.id);
-  const completed = s.claims.filter((c) => c.status === "Delivered" && c.user === person.id);
+  const claims = s.claims ?? [];
+  const lots = s.lots ?? [];
+  const needs = s.needs ?? [];
+  const mine = claims.filter((c) => active(c) && c.user === person.id);
+  const completed = claims.filter((c) => c.status === "Delivered" && c.user === person.id);
   const locationName = (id: string) => site(s, id)?.name || id;
 
   return (
@@ -206,8 +215,8 @@ export function VolunteerDashboard({
         ) : (
           <div className="stack-sm">
             {mine.map((c) => {
-              const l = s.lots.find((x) => x.id === c.lot);
-              const n = s.needs.find((x) => x.id === c.need);
+              const l = lots.find((x) => x.id === c.lot);
+              const n = needs.find((x) => x.id === c.need);
               return (
                 <div className="op-item" key={c.id}>
                   <div className="between">

@@ -247,6 +247,7 @@ export type OrgWeatherSummary = {
   scope: string;
   attribution: { text: string; url: string };
   config?: WeatherConfig;
+  policy?: { coldThresholds: WeatherConfig["coldThresholds"] };
   shelters: ShelterWeatherView[];
   alerts?: WeatherAlertSummary[];
   stats: {

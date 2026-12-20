@@ -1,5 +1,6 @@
 import React from "react";
-import { fmtDateShort, fmtTemp } from "./WeatherBadge";
+import { useI18n } from "../../i18n/context";
+import { fmtTemp } from "./WeatherBadge";
 
 export type TempChartDatum = {
   date: string;
@@ -12,7 +13,9 @@ export type TempChartDatum = {
  * No hardcoded thresholds, warnings, or synthetic data points.
  */
 export function DailyTempChart({ rows }: { rows: TempChartDatum[] }) {
-  const valid = rows.filter(
+  const { formatLocaleDate } = useI18n();
+  const shown = rows.slice(0, 7);
+  const valid = shown.filter(
     (r) => typeof r.minTempC === "number" && Number.isFinite(r.minTempC),
   );
   if (!valid.length) return null;
@@ -21,19 +24,24 @@ export function DailyTempChart({ rows }: { rows: TempChartDatum[] }) {
   const minVal = Math.min(...vals);
   const maxVal = Math.max(...vals);
   const span = Math.max(2, maxVal - minVal);
+  const fmtDay = (iso: string, opts: Intl.DateTimeFormatOptions) => {
+    const out = formatLocaleDate(`${iso}T00:00:00`, opts);
+    return out === "—" ? iso : out;
+  };
 
   return (
     <div
       className="wx-chart"
       role="img"
-      aria-label={`Daily minimum temperature outlook across ${rows.length} days`}
+      aria-label={`Daily minimum temperature outlook across ${shown.length} days`}
     >
-      {rows.slice(0, 7).map((r) => {
+      {shown.map((r) => {
         const hasVal = typeof r.minTempC === "number" && Number.isFinite(r.minTempC);
         const pct = hasVal
           ? Math.round(20 + (((r.minTempC as number) - minVal) / span) * 72)
           : 0;
-        const shortDay = fmtDateShort(r.date).split(",")[0] || r.date;
+        const shortDay = fmtDay(r.date, { weekday: "short" });
+        const fullDay = fmtDay(r.date, { weekday: "short", day: "2-digit", month: "short" });
         return (
           <div className="wx-chart-col" key={r.date}>
             <span className="wx-chart-val">{fmtTemp(r.minTempC)}</span>
@@ -41,7 +49,7 @@ export function DailyTempChart({ rows }: { rows: TempChartDatum[] }) {
               <div
                 className="wx-chart-bar"
                 style={{ height: `${hasVal ? Math.max(12, Math.min(96, pct)) : 0}%` }}
-                title={`${fmtDateShort(r.date)}: min ${fmtTemp(r.minTempC)}${
+                title={`${fullDay}: min ${fmtTemp(r.minTempC)}${
                   r.maxTempC != null ? `, max ${fmtTemp(r.maxTempC)}` : ""
                 }`}
               />

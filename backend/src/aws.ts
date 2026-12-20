@@ -20,6 +20,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
   type Claim,
+  type Invitation,
   type Person,
   type State,
   active,
@@ -28,7 +29,7 @@ import {
   normalizeState,
   userSiteIds,
 } from "../../packages/shared.ts";
-import { Problem, hash, seed } from "./domain.ts";
+import { Problem, hash, id as makeId, safeEqualHex, seed } from "./domain.ts";
 import {
   assertPhotoAccess,
   assertSiteAccess,
@@ -38,7 +39,6 @@ import {
 } from "./auth.ts";
 import {
   type DB,
-  type InviteLookup,
   type Receipt,
   acceptInvitationByToken,
   previewInvitationByToken,
@@ -57,6 +57,7 @@ import {
   validateUsername,
 } from "./cognito.ts";
 import {
+  deleteRawPhoto,
   presignPhotoUpload,
   presignPhotoView,
   reencodePhotoToClean,
@@ -113,11 +114,17 @@ type TxItems = NonNullable<
   ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
 >;
 
-function parseJsonBody(raw: unknown): Record<string, unknown> | undefined {
+function parseJsonBody(
+  raw: unknown,
+  isBase64Encoded = false,
+): Record<string, unknown> | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined;
   if (typeof raw !== "string") throw new Problem("Invalid JSON body", 400);
+  const text = isBase64Encoded
+    ? Buffer.from(raw, "base64").toString("utf8")
+    : raw;
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Problem("JSON body must be an object", 400);
     }
@@ -159,8 +166,10 @@ function logError(context: string, err: unknown, requestId?: string): void {
     JSON.stringify({
       context,
       error: e?.name || "Unknown",
+      ...(err instanceof Problem
+        ? { message: err.message, status: err.status }
+        : { status: e?.$metadata?.httpStatusCode }),
       code: e?.Code,
-      status: e?.$metadata?.httpStatusCode,
       requestId: requestId || e?.$metadata?.requestId,
     }),
   );
@@ -186,6 +195,7 @@ function buildDiffTx(old: State, next: State): TxItems {
       },
     });
   }
+  const prevInvitations = new Map(old.invitations.map((x) => [x.id, x]));
   for (const field of fields) {
     const prev = new Map(old[field].map((x) => [x.id, JSON.stringify(x)]));
     for (const data of next[field]) {
@@ -196,6 +206,23 @@ function buildDiffTx(old: State, next: State): TxItems {
             Item: { ...key(next.scope, field + "#" + data.id), data, field },
           },
         });
+        if (field === "invitations" && !prevInvitations.has(data.id)) {
+          const inv = data as Invitation;
+          if (inv.tokenHash) {
+            tx.push({
+              Put: {
+                TableName,
+                Item: {
+                  ...key("invites", inv.tokenHash),
+                  scope: next.scope,
+                  invitationId: inv.id,
+                  ttl: Math.floor(inv.expiresAt / 1000),
+                },
+                ConditionExpression: "attribute_not_exists(pk)",
+              },
+            });
+          }
+        }
       }
     }
   }
@@ -235,7 +262,7 @@ const db: DB = {
   },
 
   async receipt(scope, k) {
-    return (
+    const item = (
       await ddb.send(
         new GetCommand({
           TableName,
@@ -243,7 +270,15 @@ const db: DB = {
           ConsistentRead: true,
         }),
       )
-    ).Item?.receipt as Receipt | undefined;
+    ).Item;
+    if (!item) return undefined;
+    if (
+      item.ttl !== undefined &&
+      Number(item.ttl) <= Math.floor(Date.now() / 1000)
+    ) {
+      return undefined;
+    }
+    return item.receipt as Receipt | undefined;
   },
 
   async write(old, s, k, receipt) {
@@ -297,15 +332,6 @@ const db: DB = {
       invitationId: String(res.Item.invitationId),
       ttl: typeof res.Item.ttl === "number" ? res.Item.ttl : undefined,
     };
-  },
-
-  async putInvite(tokenHash, lookup: InviteLookup) {
-    await ddb.send(
-      new PutCommand({
-        TableName,
-        Item: { ...key("invites", tokenHash), ...lookup },
-      }),
-    );
   },
 };
 
@@ -423,8 +449,10 @@ async function handleStream(records: any[]) {
 
       const alert = row.data?.M?.alert?.N;
       const prevAlert = r.dynamodb?.OldImage?.data?.M?.alert?.N;
+      const claimId = row.data?.M?.id?.S;
       if (
         row.field?.S === "claims" &&
+        claimId &&
         Number(row.data?.M?.surplus?.N || 0) > 0 &&
         !row.data?.M?.ack?.BOOL &&
         alert &&
@@ -436,7 +464,7 @@ async function handleStream(records: any[]) {
             DelaySeconds: 300,
             MessageBody: JSON.stringify({
               scope,
-              claim: row.data.M.id.S,
+              claim: claimId,
               alert,
             }),
           }),
@@ -507,6 +535,7 @@ async function handleQueue(records: any[]) {
 
 async function scheduled(job: string) {
   const tenants = await rows("tenants");
+  const failures: unknown[] = [];
   for (const { scope } of tenants) {
     try {
       if (job === "expiry") {
@@ -532,8 +561,25 @@ async function scheduled(job: string) {
         }
       }
     } catch (e: unknown) {
+      if (e instanceof Problem && e.status === 409) {
+        console.warn(
+          JSON.stringify({
+            context: `scheduled_${job}_conflict`,
+            scope,
+            message: e.message,
+          }),
+        );
+        continue;
+      }
       logError(`scheduled_${job}`, e);
+      failures.push(e);
     }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(
+      failures,
+      `scheduled_${job} failed for ${failures.length} tenant(s)`,
+    );
   }
 }
 
@@ -560,7 +606,9 @@ export async function handler(event: any) {
     if (ctx?.connectionId) {
       if (ctx.routeKey === "$connect") {
         const ticket = event.queryStringParameters?.ticket;
-        if (!ticket) return reply(403, {});
+        if (typeof ticket !== "string" || ticket.length === 0) {
+          return reply(403, {});
+        }
         const { Attributes: a } = await ddb.send(
           new DeleteCommand({
             TableName,
@@ -625,22 +673,90 @@ export async function handler(event: any) {
       return reply(200, await guestSession());
     }
     if (path === "/api/signup" && method === "POST") {
-      const signupBody = parseJsonBody(event.body) ?? {};
+      const signupBody = parseJsonBody(event.body, Boolean(event.isBase64Encoded)) ?? {};
       const out = await publicVolunteerSignup(cognito, {
         userPoolId: env.USER_POOL || "",
         publicScope: PublicScope,
         enabled: env.PUBLIC_VOLUNTEER_SIGNUP === "true",
         raw: signupBody,
       });
+      const email = String(signupBody.email ?? "").trim().toLowerCase();
+      try {
+        let saved = false;
+        for (let attempt = 0; attempt < 5 && !saved; attempt++) {
+          const s = await db.read(PublicScope);
+          if (s.users.some((u) => u.id === out.username)) {
+            throw new Problem("Username is already taken", 409);
+          }
+          const now = Date.now();
+          const next = normalizeState(structuredClone(s));
+          next.users.push({
+            id: out.username,
+            scope: PublicScope,
+            email,
+            displayName: out.username,
+            role: "volunteer",
+            siteIds: [],
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+            history: [
+              {
+                time: now,
+                user: out.username,
+                action: "public_signup",
+                after: { role: "volunteer", status: "active" },
+              },
+            ],
+          });
+          next.version++;
+          next.events.unshift({
+            id: makeId(),
+            time: now,
+            user: out.username,
+            category: "security",
+            op: "public_signup",
+            resource: out.username,
+            detail: "public_signup · " + out.username + " · volunteer",
+          });
+          try {
+            await db.writeStateOnly!(s, next);
+            saved = true;
+          } catch (writeErr) {
+            if (
+              writeErr instanceof Problem &&
+              writeErr.status === 409 &&
+              attempt < 4
+            ) {
+              continue;
+            }
+            throw writeErr;
+          }
+        }
+      } catch (e) {
+        if (env.USER_POOL) {
+          try {
+            await cognito.send(
+              new AdminDeleteUserCommand({
+                UserPoolId: env.USER_POOL,
+                Username: out.username,
+              }),
+            );
+          } catch (rollbackErr) {
+            logError("signup_cognito_rollback", rollbackErr, ctx?.requestId);
+          }
+        }
+        throw e;
+      }
       return reply(201, out);
     }
     if (path === "/api/invitations/preview" && method === "POST") {
-      const body = parseJsonBody(event.body) ?? {};
+      const body = parseJsonBody(event.body, Boolean(event.isBase64Encoded)) ?? {};
       const info = await previewInvitationByToken(db, String(body.token || ""));
       return reply(200, info);
     }
     if (path === "/api/invitations/accept" && method === "POST") {
-      const body = parseJsonBody(event.body) ?? {};
+      const body = parseJsonBody(event.body, Boolean(event.isBase64Encoded)) ?? {};
       if (!env.USER_POOL) throw new Problem("User pool unavailable", 500);
       const token = String(body.token || "");
       const username = validateUsername(String(body.username || ""));
@@ -730,7 +846,7 @@ export async function handler(event: any) {
     const scope = org + "#" + city;
     const s = await db.read(scope);
     const p: Person = resolvePrincipalFromJwt(jwt, s);
-    const body = parseJsonBody(event.body);
+    const body = parseJsonBody(event.body, Boolean(event.isBase64Encoded));
 
     if (path === "/api/weather" && method === "GET") {
       const out = await handleWeatherGet(
@@ -747,7 +863,7 @@ export async function handler(event: any) {
         p,
         getWeatherStore(),
         weatherClient,
-        Boolean(body?.force),
+        body?.force === true,
       );
       return reply(out.status, out);
     }
@@ -762,6 +878,7 @@ export async function handler(event: any) {
     }
 
     if (path === "/api/socket") {
+      if (method !== "POST") return reply(405, { message: "Method not allowed" });
       authorize(p, s, "socket");
       const ticket = crypto.randomUUID();
       await ddb.send(
@@ -779,6 +896,7 @@ export async function handler(event: any) {
     }
 
     if (path === "/api/uploads/presign") {
+      if (method !== "POST") return reply(405, { message: "Method not allowed" });
       const kind = body?.kind === "delivery" ? "delivery" : "lot";
       let targetSite = "";
       if (kind === "lot") {
@@ -828,6 +946,7 @@ export async function handler(event: any) {
     }
 
     if (path === "/api/uploads/view") {
+      if (method !== "POST") return reply(405, { message: "Method not allowed" });
       authorize(p, s, "upload_view");
       const rawKey = String(body?.key || "");
       const photo = s.photos.find((x) => x.key === rawKey);
@@ -842,8 +961,12 @@ export async function handler(event: any) {
       return reply(200, signed);
     }
 
-    if (body && "photo" in body && body.photo) {
-      const op = path === "/api/claims" ? "claim" : String(body.op || "");
+    const originalBody = body ? { ...body } : undefined;
+    const requestBody = body ? { ...body } : undefined;
+    let rawKeyToDelete: string | undefined;
+
+    if (requestBody && "photo" in requestBody && requestBody.photo) {
+      const op = path === "/api/claims" ? "claim" : String(requestBody.op || "");
       if (op !== "intake" && op !== "deliver") {
         throw new Problem("Photo uploads are only permitted on intake or delivery", 422);
       }
@@ -853,18 +976,18 @@ export async function handler(event: any) {
         ? await db.receipt(scope, hash(p.id + ":" + reqKey))
         : undefined;
       if (!existingReceipt) {
-        if (Number(body.version) !== s.version) {
+        if (Number(requestBody.version) !== s.version) {
           throw new Problem("Board changed. Review current quantities and try again.", 409);
         }
         const ownerSub = String(jwt.sub || p.id);
-        const rawKey = String(body.photo);
+        const rawKey = String(requestBody.photo);
         let expectedSite = "";
         let shouldReencode = true;
         if (op === "intake") {
-          expectedSite = String(body.site || "");
+          expectedSite = String(requestBody.site || "");
           assertSiteAccess(p, expectedSite, "point");
         } else {
-          const claimRow = s.claims.find((x: Claim) => x.id === String(body.claim || ""));
+          const claimRow = s.claims.find((x: Claim) => x.id === String(requestBody.claim || ""));
           if (!claimRow || claimRow.status !== "En route" || claimRow.surplus > 0) {
             throw new Problem("Claim is not ready for delivery photo", 409);
           }
@@ -882,10 +1005,11 @@ export async function handler(event: any) {
           if ((needRow.lock ?? 0) > Date.now()) {
             throw new Problem("Too many attempts. Wait five minutes.", 429);
           }
-          if (hash(needRow.id + String(body.pin || "")) !== needRow.hash) {
-            // Defer to request() to persist failed attempt/lock without deleting raw photo.
+          if (!safeEqualHex(hash(needRow.id + String(requestBody.pin || "")), needRow.hash)) {
+            // Defer to request() to persist failed attempt/lock without deleting raw photo
+            // and without altering originalBody used for idempotency digest matching.
             shouldReencode = false;
-            delete body.photo;
+            delete requestBody.photo;
           }
         }
         if (shouldReencode) {
@@ -901,11 +1025,13 @@ export async function handler(event: any) {
             expectedOrg: org,
             expectedCity: city,
             expectedOwnerSub: ownerSub,
+            deleteRaw: false,
           });
-          body.photo = reencoded.cleanKey;
-          body.photoKey = reencoded.cleanKey;
+          rawKeyToDelete = rawKey;
+          requestBody.photo = reencoded.cleanKey;
+          requestBody.photoKey = reencoded.cleanKey;
           const filePart = reencoded.cleanKey.split("/").at(-1) || "";
-          body.photoId = filePart.replace(/\.jpg$/, "") || crypto.randomUUID();
+          requestBody.photoId = filePart.replace(/\.jpg$/, "") || crypto.randomUUID();
         }
       }
     }
@@ -913,8 +1039,8 @@ export async function handler(event: any) {
     const needsWeather =
       path === "/api/matches" ||
       path === "/api/claims" ||
-      body?.op === "claim" ||
-      body?.op === "reroute";
+      requestBody?.op === "claim" ||
+      requestBody?.op === "reroute";
     const wxCtx = needsWeather
       ? await loadWeatherMatchContext(scope, getWeatherStore())
       : undefined;
@@ -923,23 +1049,30 @@ export async function handler(event: any) {
       db,
       p,
       path,
-      body,
+      requestBody,
       event.headers?.["idempotency-key"],
       {
         trustedJwt: true,
         weatherMap: wxCtx?.weatherMap,
         weatherConfig: wxCtx?.weatherConfig,
+        digestBody: originalBody,
       },
     );
 
+    if (rawKeyToDelete && out.status < 300) {
+      await deleteRawPhoto(s3, Bucket, rawKeyToDelete);
+    }
+
+    let cognitoSynced: boolean | undefined;
+    let warning: string | undefined;
     if (
       env.USER_POOL &&
       out.status < 300 &&
       "user" in out &&
       out.user &&
-      body?.op
+      requestBody?.op
     ) {
-      if (body.op === "user_role") {
+      if (requestBody.op === "user_role") {
         try {
           await syncCognitoUserRole(cognito, {
             userPoolId: env.USER_POOL,
@@ -948,8 +1081,10 @@ export async function handler(event: any) {
           });
         } catch (e: unknown) {
           logError("cognito_role_sync", e, ctx?.requestId);
+          cognitoSynced = false;
+          warning = "Saved to board, but identity provider sync failed. Retry or check logs.";
         }
-      } else if (body.op === "user_status") {
+      } else if (requestBody.op === "user_status") {
         try {
           await setCognitoUserEnabled(cognito, {
             userPoolId: env.USER_POOL,
@@ -958,11 +1093,16 @@ export async function handler(event: any) {
           });
         } catch (e: unknown) {
           logError("cognito_status_sync", e, ctx?.requestId);
+          cognitoSynced = false;
+          warning = "Saved to board, but identity provider sync failed. Retry or check logs.";
         }
       }
     }
 
-    return reply(out.status, out);
+    return reply(
+      out.status,
+      cognitoSynced === false ? { ...out, cognitoSynced: false, warning } : out,
+    );
   } catch (e) {
     if (e instanceof Problem) return reply(e.status, { message: e.message });
     logError("handler", e, event?.requestContext?.requestId);

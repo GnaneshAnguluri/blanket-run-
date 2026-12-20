@@ -11,6 +11,7 @@ import {
   ConfirmDialog, DetailInspector, EmptyState, FilterBar, HistoryButton,
   HistoryDrawer, HistoryList, Modal, SearchInput, Select, StatusBadge, values,
 } from "./Shared";
+import { formatCoord } from "./ui/FormFields";
 
 export function SitesView({
   s,
@@ -28,13 +29,24 @@ export function SitesView({
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | "point" | "shelter">("all");
   const [showCreate, setShowCreate] = useState(false);
+  const [createKind, setCreateKind] = useState<"point" | "shelter">("point");
   const [editing, setEditing] = useState<Site | null>(null);
-  const [inspected, setInspected] = useState<Site | null>(null);
+  const [editKind, setEditKind] = useState<"point" | "shelter">("point");
+  const [inspectedSiteId, setInspectedSiteId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
   const [statusTarget, setStatusTarget] = useState<{
     site: Site;
     nextStatus: "active" | "inactive" | "archived";
   } | null>(null);
   const [historyTarget, setHistoryTarget] = useState<Site | null>(null);
+
+  const sites = useMemo(() => (Array.isArray(s.sites) ? s.sites : []), [s.sites]);
+  const lots = useMemo(() => (Array.isArray(s.lots) ? s.lots : []), [s.lots]);
+  const needs = useMemo(() => (Array.isArray(s.needs) ? s.needs : []), [s.needs]);
+  const inspected = useMemo(
+    () => (inspectedSiteId ? sites.find((x) => x.id === inspectedSiteId) ?? null : null),
+    [inspectedSiteId, sites],
+  );
 
   const kindOptions = useMemo(
     () => [
@@ -46,18 +58,18 @@ export function SitesView({
 
   const siteStats = useMemo(() => {
     const map = new Map<string, { lots: number; needs: number }>();
-    for (const st of s.sites) {
+    for (const st of sites) {
       map.set(st.id, {
-        lots: s.lots.filter((l) => l.site === st.id).length,
-        needs: s.needs.filter((n) => n.site === st.id).length,
+        lots: lots.filter((l) => l.site === st.id).length,
+        needs: needs.filter((n) => n.site === st.id).length,
       });
     }
     return map;
-  }, [s.sites, s.lots, s.needs]);
+  }, [sites, lots, needs]);
 
   const visibleSites = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return s.sites.filter((x) => {
+    return sites.filter((x) => {
       if (kindFilter !== "all" && x.kind !== kindFilter) return false;
       if (!q) return true;
       return [x.name, x.ward, x.address || "", x.contact || "", x.status || "active"]
@@ -65,14 +77,14 @@ export function SitesView({
         .toLowerCase()
         .includes(q);
     });
-  }, [s.sites, kindFilter, search]);
+  }, [sites, kindFilter, search]);
 
   return (
     <div className="stack">
       <article>
         <div className="panel-header">
           <h2>{t("All sites", "सभी स्थल")} <span className="count-pill">{visibleSites.length}</span></h2>
-          <button type="button" className="primary" disabled={busy} onClick={() => setShowCreate(true)}>
+          <button type="button" className="primary" disabled={busy} onClick={() => { setCreateKind("point"); setFormError(""); setShowCreate(true); }}>
             <Plus /> {t("Add site", "स्थल जोड़ें")}
           </button>
         </div>
@@ -107,7 +119,7 @@ export function SitesView({
                 const counts = siteStats.get(x.id) || { lots: 0, needs: 0 };
                 const canRestore = st === "inactive" || (st === "archived" && isAdmin);
                 return (
-                  <tr key={x.id} className={inspected?.id === x.id ? "selected" : ""}>
+                  <tr key={x.id} className={inspectedSiteId === x.id ? "selected" : ""}>
                     <td data-label={t("Site", "स्थल")}>
                       <b>{x.name}</b>
                       {x.occupancy != null && <small>{t("Occupancy", "उपस्थिति")}: {x.occupancy}</small>}
@@ -118,7 +130,7 @@ export function SitesView({
                     <td data-label={t("Status", "स्थिति")}><StatusBadge label={statusName(st)} tone={st} /></td>
                     <td data-label={t("Ward", "वार्ड")}>
                       <b>{x.ward}</b>
-                      <small className="tabular">{x.lat.toFixed(4)}, {x.lng.toFixed(4)}</small>
+                      <small className="tabular">{formatCoord(x.lat)}, {formatCoord(x.lng)}</small>
                     </td>
                     <td data-label={t("Contact", "संपर्क")}>
                       <small>{x.address || "-"}</small>
@@ -129,10 +141,10 @@ export function SitesView({
                         {hi ? `${counts.lots} लॉट / ${counts.needs} अनुरोध` : `${counts.lots} ${counts.lots === 1 ? "lot" : "lots"} / ${counts.needs} ${counts.needs === 1 ? "need" : "needs"}`}
                       </small>
                     </td>
-                    <td data-label={t("Actions", "कार्रवाई")}>
+                    <td data-label={t("Actions", "कार्रवाई")} className="actions-cell">
                       <div className="row table-actions">
-                        <button type="button" className="sm" onClick={() => setInspected(x)}><Eye /> {t("Details", "विवरण")}</button>
-                        <button type="button" className="sm" disabled={busy} onClick={() => setEditing(x)}><Edit3 /> {t("Edit", "संपादित करें")}</button>
+                        <button type="button" className="sm" onClick={() => setInspectedSiteId(x.id)}><Eye /> {t("Details", "विवरण")}</button>
+                        <button type="button" className="sm" disabled={busy} onClick={() => { setEditing(x); setEditKind(x.kind); setFormError(""); }}><Edit3 /> {t("Edit", "संपादित करें")}</button>
                         {st === "active" && (
                           <button type="button" className="sm" disabled={busy} onClick={() => setStatusTarget({ site: x, nextStatus: "inactive" })}>{t("Deactivate", "निष्क्रिय करें")}</button>
                         )}
@@ -159,10 +171,10 @@ export function SitesView({
       </article>
 
       {inspected && (
-        <DetailInspector title={inspected.name} subtitle={`${statusName(inspected.kind)} · ${inspected.ward}`} onClose={() => setInspected(null)}>
+        <DetailInspector title={inspected.name} subtitle={`${statusName(inspected.kind)} · ${inspected.ward}`} onClose={() => setInspectedSiteId(null)}>
           <div className="meta-grid">
             <div><small>{t("Status", "स्थिति")}</small><StatusBadge label={statusName(inspected.status ?? "active")} tone={inspected.status ?? "active"} /></div>
-            <div><small>{t("Coordinates", "निर्देशांक")}</small><b className="tabular">{inspected.lat.toFixed(4)}, {inspected.lng.toFixed(4)}</b></div>
+            <div><small>{t("Coordinates", "निर्देशांक")}</small><b className="tabular">{formatCoord(inspected.lat)}, {formatCoord(inspected.lng)}</b></div>
             <div><small>{t("Lots", "लॉट")}</small><b>{siteStats.get(inspected.id)?.lots ?? 0}</b></div>
             <div><small>{t("Needs", "अनुरोध")}</small><b>{siteStats.get(inspected.id)?.needs ?? 0}</b></div>
             {inspected.kind === "shelter" && (
@@ -176,23 +188,30 @@ export function SitesView({
       )}
 
       {showCreate && (
-        <Modal title={t("Add site", "स्थल जोड़ें")} onClose={() => setShowCreate(false)}>
+        <Modal title={t("Add site", "स्थल जोड़ें")} onClose={() => { setShowCreate(false); setFormError(""); }}>
           <form onSubmit={async (e) => {
             e.preventDefault();
             const f = values(e.currentTarget);
+            const name = String(f.name || "").trim();
+            const ward = String(f.ward || "").trim();
+            if (!name || !ward) {
+              setFormError(t("Name and ward are required.", "नाम और वार्ड आवश्यक हैं।"));
+              return;
+            }
+            setFormError("");
             const ok = await submit("site", {
-              kind: f.kind,
-              name: String(f.name || "").trim(),
-              ward: String(f.ward || "").trim(),
+              kind: createKind,
+              name,
+              ward,
               lat: Number(f.lat),
               lng: Number(f.lng),
-              ...(f.kind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
+              ...(createKind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
               address: String(f.address || "").trim() || undefined,
               contact: String(f.contact || "").trim() || undefined,
             });
             if (ok) setShowCreate(false);
           }}>
-            <Select name="kind" label={t("Site type", "स्थल प्रकार")} options={kindOptions} />
+            <Select name="kind" label={t("Site type", "स्थल प्रकार")} value={createKind} onChange={(v) => setCreateKind(v as "point" | "shelter")} options={kindOptions} />
             <label>{t("Name", "नाम")}<input name="name" maxLength={70} required /></label>
             <label>{t("Ward", "वार्ड")}<input name="ward" maxLength={60} required /></label>
             <div className="pair">
@@ -200,37 +219,48 @@ export function SitesView({
               <label>{t("Longitude (-180 to 180)", "देशांतर (-180 से 180)")}<input name="lng" type="number" step="any" min={-180} max={180} placeholder="77.22" required /></label>
             </div>
             <label>{t("Address (optional)", "पता (वैकल्पिक)")}<input name="address" maxLength={200} /></label>
-            <label>{t("Occupancy for shelters (optional, 0-100000)", "आश्रय स्थल की उपस्थिति (वैकल्पिक, 0-100000)")}<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder={t("Optional", "वैकल्पिक")} /></label>
+            {createKind === "shelter" && (
+              <label>{t("Occupancy (optional, 0-100000)", "उपस्थिति (वैकल्पिक, 0-100000)")}<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder={t("Optional", "वैकल्पिक")} /></label>
+            )}
             <label>{t("Contact (optional)", "संपर्क (वैकल्पिक)")}<input name="contact" maxLength={120} /></label>
+            {formError && <small className="text-danger" role="alert">{formError}</small>}
             <button className="primary" disabled={busy}>{t("Save site", "स्थल सहेजें")}</button>
           </form>
         </Modal>
       )}
 
       {editing && (
-        <Modal title={`${t("Edit site", "स्थल संपादित करें")} - ${editing.name}`} onClose={() => setEditing(null)}>
+        <Modal title={`${t("Edit site", "स्थल संपादित करें")} - ${editing.name}`} onClose={() => { setEditing(null); setFormError(""); }}>
           {(() => {
             const counts = siteStats.get(editing.id) || { lots: 0, needs: 0 };
             const hasRefs = counts.lots > 0 || counts.needs > 0;
+            const effectiveKind = hasRefs ? editing.kind : editKind;
             return (
               <form onSubmit={async (e) => {
                 e.preventDefault();
                 const f = values(e.currentTarget);
+                const name = String(f.name || "").trim();
+                const ward = String(f.ward || "").trim();
+                if (!name || !ward) {
+                  setFormError(t("Name and ward are required.", "नाम और वार्ड आवश्यक हैं।"));
+                  return;
+                }
+                setFormError("");
                 const ok = await submit("site_update", {
                   site: editing.id,
-                  name: String(f.name || "").trim(),
-                  ward: String(f.ward || "").trim(),
-                  ...(!hasRefs ? { kind: f.kind } : {}),
+                  name,
+                  ward,
+                  ...(!hasRefs ? { kind: effectiveKind } : {}),
                   lat: Number(f.lat),
                   lng: Number(f.lng),
                   address: String(f.address || "").trim(),
                   contact: String(f.contact || "").trim(),
-                  ...(editing.kind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
+                  ...(effectiveKind === "shelter" && String(f.occupancy || "").trim() !== "" ? { occupancy: Math.floor(Number(f.occupancy)) } : {}),
                   reason: String(f.reason || "").trim() || undefined,
                 });
                 if (ok) setEditing(null);
               }}>
-                <Select name="kind" label={hasRefs ? t("Site type (locked while lots or needs exist)", "स्थल प्रकार (लॉट या अनुरोध होने पर लॉक)") : t("Site type", "स्थल प्रकार")} value={editing.kind} disabled={hasRefs} options={kindOptions} />
+                <Select name="kind" label={hasRefs ? t("Site type (locked while lots or needs exist)", "स्थल प्रकार (लॉट या अनुरोध होने पर लॉक)") : t("Site type", "स्थल प्रकार")} value={effectiveKind} disabled={hasRefs} onChange={(v) => setEditKind(v as "point" | "shelter")} options={kindOptions} />
                 <label>{t("Name", "नाम")}<input name="name" defaultValue={editing.name} maxLength={70} required /></label>
                 <label>{t("Ward", "वार्ड")}<input name="ward" defaultValue={editing.ward} maxLength={60} required /></label>
                 <div className="pair">
@@ -238,11 +268,12 @@ export function SitesView({
                   <label>{t("Longitude (-180 to 180)", "देशांतर (-180 से 180)")}<input name="lng" type="number" step="any" min={-180} max={180} defaultValue={editing.lng} required /></label>
                 </div>
                 <label>{t("Address", "पता")}<input name="address" defaultValue={editing.address || ""} maxLength={200} /></label>
-                {editing.kind === "shelter" && (
+                {effectiveKind === "shelter" && (
                   <label>{t("Occupancy (0-100000, blank keeps current)", "उपस्थिति (0-100000, रिक्त रखने पर वर्तमान मान्य)")}<input name="occupancy" type="number" min={0} max={100000} step={1} defaultValue={editing.occupancy ?? ""} placeholder={t("Not set", "दर्ज नहीं")} /></label>
                 )}
                 <label>{t("Contact", "संपर्क")}<input name="contact" defaultValue={editing.contact || ""} maxLength={120} /></label>
                 <label>{t("Update note / reason (optional)", "अद्यतन टिप्पणी / कारण (वैकल्पिक)")}<input name="reason" maxLength={300} /></label>
+                {formError && <small className="text-danger" role="alert">{formError}</small>}
                 <button className="primary" disabled={busy}>{t("Save changes", "बदलाव सहेजें")}</button>
               </form>
             );

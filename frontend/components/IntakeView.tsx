@@ -37,32 +37,43 @@ export function IntakeView({
   const { t, hi, itemName, sizeName, statusName } = useI18n();
   const privileged = person.role === "admin" || person.role === "coordinator";
   const assigned = userSiteIds(person);
+  const sites = useMemo(() => (Array.isArray(s.sites) ? s.sites : []), [s.sites]);
+  const lots = useMemo(() => (Array.isArray(s.lots) ? s.lots : []), [s.lots]);
   const activePoints = useMemo(
     () =>
-      s.sites.filter(
+      sites.filter(
         (x) =>
           x.kind === "point" &&
           isActiveSite(x) &&
           (privileged || assigned.includes(x.id)),
       ),
-    [s.sites, privileged, assigned],
+    [sites, privileged, assigned],
   );
 
-  const [intakeQty, setIntakeQty] = useState(10);
-  const [bundleSize, setBundleSize] = useState(10);
+  const [intakeQty, setIntakeQty] = useState("10");
+  const [bundleSize, setBundleSize] = useState("10");
   const [search, setSearch] = useState("");
   const [lotFilter, setLotFilter] = useState<"instock" | "active" | "archived">(
     "instock",
   );
-  const [editingLot, setEditingLot] = useState<Lot | null>(null);
+  const [editingLotId, setEditingLotId] = useState<string | null>(null);
   const [archiveLot, setArchiveLot] = useState<Lot | null>(null);
   const [historyLot, setHistoryLot] = useState<{
     title: string;
     entries?: HistoryEntry[];
   } | null>(null);
 
+  const editingLot = useMemo(
+    () => (editingLotId ? lots.find((l) => l.id === editingLotId) ?? null : null),
+    [editingLotId, lots],
+  );
+
+  const qtyNum = intakeQty.trim() === "" ? NaN : Number(intakeQty);
+  const bundleNum = bundleSize.trim() === "" ? NaN : Number(bundleSize);
   const bundleCount =
-    intakeQty > 0 && bundleSize > 0 ? Math.ceil(intakeQty / bundleSize) : 0;
+    Number.isFinite(qtyNum) && qtyNum > 0 && Number.isFinite(bundleNum) && bundleNum > 0
+      ? Math.ceil(qtyNum / bundleNum)
+      : 0;
   const bundleInvalid = bundleCount < 1 || bundleCount > 60;
 
   const locationName = (id: string) => site(s, id)?.name || id;
@@ -83,7 +94,7 @@ export function IntakeView({
 
   const visibleLots = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return s.lots.filter((l) => {
+    return lots.filter((l) => {
       if (lotFilter === "archived" && isActiveLot(l)) return false;
       if (lotFilter === "active" && !isActiveLot(l)) return false;
       if (lotFilter === "instock" && (!isActiveLot(l) || stock(s, l).left <= 0)) {
@@ -95,7 +106,7 @@ export function IntakeView({
         .toLowerCase()
         .includes(q);
     });
-  }, [s, lotFilter, search]);
+  }, [s, lots, lotFilter, search]);
 
   return (
     <div className="grid two">
@@ -131,8 +142,8 @@ export function IntakeView({
                 form,
               );
               if (ok) {
-                setIntakeQty(10);
-                setBundleSize(10);
+                setIntakeQty("10");
+                setBundleSize("10");
               }
             }}
           >
@@ -152,12 +163,12 @@ export function IntakeView({
               <Select name="warmth" label={t("Warmth", "गर्माहट")} value={4} options={["1", "2", "3", "4", "5"]} />
               <label>
                 {t("Quantity", "मात्रा")}
-                <input type="number" name="qty" min={1} max={10000} value={intakeQty} onChange={(e) => setIntakeQty(Number(e.target.value))} required />
+                <input type="number" name="qty" min={1} max={10000} value={intakeQty} onChange={(e) => setIntakeQty(e.target.value)} required />
               </label>
               <Select name="condition" label={t("Condition", "स्थिति")} options={conditionOptions} />
               <label>
                 {t("Bundle size", "बंडल आकार")}
-                <input type="number" min={1} max={10000} value={bundleSize} onChange={(e) => setBundleSize(Number(e.target.value))} name="bundle" required />
+                <input type="number" min={1} max={10000} value={bundleSize} onChange={(e) => setBundleSize(e.target.value)} name="bundle" required />
               </label>
             </div>
             <small className={bundleInvalid ? "text-danger" : ""}>
@@ -182,8 +193,8 @@ export function IntakeView({
             </div>
             {!local && (
               <label>
-                {t("Optional photo (JPEG/PNG under 5 MB)", "वैकल्पिक फ़ोटो (5 MB से कम JPEG/PNG)")}
-                <input name="photo" type="file" accept="image/*" />
+                {t("Optional photo (JPEG/PNG/WebP under 5 MB)", "वैकल्पिक फ़ोटो (5 MB से कम JPEG/PNG/WebP)")}
+                <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" />
               </label>
             )}
             <button className="primary" disabled={busy || bundleInvalid}>
@@ -260,7 +271,12 @@ export function IntakeView({
                   </small>
                 )}
                 <div className="row mt-4">
-                  <QRCodeSVG value={l.id} size={44} marginSize={2} />
+                  <QRCodeSVG
+                    value={l.id}
+                    size={44}
+                    marginSize={2}
+                    aria-label={t(`QR code for lot ${l.id}`, `लॉट ${l.id} के लिए QR कोड`)}
+                  />
                   <PhotoButton photoKey={l.photo} title={`${t("Lot", "लॉट")} ${l.id}`} />
                   {allowed && !isArchived && l.condition === "Needs wash" && (
                     <button type="button" className="sm" disabled={busy} onClick={() => submit("wash", { lot: l.id })}>
@@ -268,7 +284,7 @@ export function IntakeView({
                     </button>
                   )}
                   {allowed && !isArchived && (
-                    <button type="button" className="sm no-print" disabled={busy} onClick={() => setEditingLot(l)}>
+                    <button type="button" className="sm no-print" disabled={busy} onClick={() => setEditingLotId(l.id)}>
                       <Edit3 /> {t("Edit", "संपादित करें")}
                     </button>
                   )}
@@ -288,7 +304,7 @@ export function IntakeView({
       </article>
 
       {editingLot && (
-        <LotEditModal s={s} lot={editingLot} busy={busy} submit={submit} onClose={() => setEditingLot(null)} />
+        <LotEditModal s={s} lot={editingLot} busy={busy} submit={submit} onClose={() => setEditingLotId(null)} />
       )}
 
       {archiveLot && (

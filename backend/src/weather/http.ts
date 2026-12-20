@@ -25,10 +25,11 @@ export async function loadWeatherMatchContext(
   weatherMap: Record<string, ShelterWeatherRecord>;
   weatherConfig: WeatherConfig;
 }> {
-  const [records, storedConfig] = await Promise.all([
+  const [rawRecords, storedConfig] = await Promise.all([
     store.listOrgWeather(scope),
     store.getWeatherConfig(scope),
   ]);
+  const records = rawRecords.filter((r) => r.scope === scope);
   const weatherConfig = loadSafeConfig(storedConfig);
   return {
     weatherMap: buildWeatherMap(records, weatherConfig, now),

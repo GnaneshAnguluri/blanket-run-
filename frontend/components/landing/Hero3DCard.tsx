@@ -73,12 +73,12 @@ export function Hero3DCard({
             <HeartHandshake />
             <span>{t("Community", "समुदाय")}</span>
           </a>
-          <ArrowRight className="lp-node-arrow" />
+          <ArrowRight className="lp-node-arrow" aria-hidden="true" />
           <a href="#centres" className="lp-node is-hub">
             <Building2 />
             <span>{t("Centre", "केंद्र")}</span>
           </a>
-          <ArrowRight className="lp-node-arrow" />
+          <ArrowRight className="lp-node-arrow" aria-hidden="true" />
           <a href="#how-it-works" className="lp-node is-shelter">
             <House />
             <span>{t("Shelter", "आश्रय")}</span>

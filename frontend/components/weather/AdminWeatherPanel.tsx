@@ -19,6 +19,9 @@ type Draft = {
   criticalMinC: string;
   highMinC: string;
   elevatedMinC: string;
+  warmthGateC: string;
+  warmthMinScoreC: string;
+  exposureBelowC: string;
 };
 
 const toDraft = (c: WeatherConfig): Draft => ({
@@ -30,6 +33,9 @@ const toDraft = (c: WeatherConfig): Draft => ({
   criticalMinC: String(c.coldThresholds.criticalMinC),
   highMinC: String(c.coldThresholds.highMinC),
   elevatedMinC: String(c.coldThresholds.elevatedMinC),
+  warmthGateC: String(c.coldThresholds.warmthGateC),
+  warmthMinScoreC: String(c.coldThresholds.warmthMinScoreC),
+  exposureBelowC: String(c.coldThresholds.exposureBelowC),
 });
 
 export function AdminWeatherPanel({
@@ -77,6 +83,9 @@ export function AdminWeatherPanel({
     const criticalMinC = Number(draft.criticalMinC);
     const highMinC = Number(draft.highMinC);
     const elevatedMinC = Number(draft.elevatedMinC);
+    const warmthGateC = Number(draft.warmthGateC);
+    const warmthMinScoreC = Number(draft.warmthMinScoreC);
+    const exposureBelowC = Number(draft.exposureBelowC);
 
     if (!Number.isInteger(forecastDays) || forecastDays < 1 || forecastDays > 16) {
       return setError(t("Forecast days must be an integer between 1 and 16.", "पूर्वानुमान दिन 1 से 16 के बीच पूर्णांक होना चाहिए।"));
@@ -99,6 +108,12 @@ export function AdminWeatherPanel({
     if (!(criticalMinC <= highMinC && highMinC <= elevatedMinC)) {
       return setError(t("Cold thresholds must satisfy critical <= high <= elevated.", "शीत सीमाएँ गंभीर <= उच्च <= बढ़ा हुआ होनी चाहिए।"));
     }
+    if ([warmthGateC, warmthMinScoreC, exposureBelowC].some((v) => !Number.isFinite(v) || v < -30 || v > 30)) {
+      return setError(t("Thermal thresholds must be between -30 and 30 °C.", "तापीय सीमाएँ -30 से 30 °C के बीच होनी चाहिए।"));
+    }
+    if (!(warmthGateC <= warmthMinScoreC)) {
+      return setError(t("Warmth gate must be <= warmth score threshold.", "गर्माहट गेट सीमा <= गर्माहट स्कोर सीमा होनी चाहिए।"));
+    }
 
     setSaving(true);
     try {
@@ -108,7 +123,15 @@ export function AdminWeatherPanel({
         staleAfterMinutes,
         overnightStartHour,
         overnightEndHour,
-        coldThresholds: { ...base.coldThresholds, criticalMinC, highMinC, elevatedMinC },
+        coldThresholds: {
+          ...base.coldThresholds,
+          criticalMinC,
+          highMinC,
+          elevatedMinC,
+          warmthGateC,
+          warmthMinScoreC,
+          exposureBelowC,
+        },
       };
       const res = await updateWeatherConfig(patch);
       onConfigSaved(res.config);
@@ -130,6 +153,9 @@ export function AdminWeatherPanel({
     ["criticalMinC", t("Critical min (-30 to 30 °C)", "गंभीर न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
     ["highMinC", t("High min (-30 to 30 °C)", "उच्च न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
     ["elevatedMinC", t("Elevated min (-30 to 30 °C)", "बढ़ा न्यूनतम (-30 से 30 °C)"), -30, 30, 0.5],
+    ["warmthGateC", t("Warmth gate (-30 to 30 °C)", "गर्माहट गेट (-30 से 30 °C)"), -30, 30, 0.5],
+    ["warmthMinScoreC", t("Warmth score boost (-30 to 30 °C)", "गर्माहट स्कोर सीमा (-30 से 30 °C)"), -30, 30, 0.5],
+    ["exposureBelowC", t("Exposure hours below (-30 to 30 °C)", "संपर्क घंटे सीमा (-30 से 30 °C)"), -30, 30, 0.5],
   ];
 
   return (

@@ -215,6 +215,7 @@ export type Invitation = Row & {
   acceptedBy?: string;
   acceptedAt?: number;
   note?: string;
+  history?: HistoryEntry[];
 };
 
 export type PhotoRecord = Row & {
@@ -279,22 +280,36 @@ export const needState = (n: Need): NeedStatus =>
 export const isOpenNeed = (n: Need) => n.open && needState(n) === "open";
 
 export function normalizeState(raw: Partial<State> & { scope: string }): State {
-  const sites = (raw.sites || []).map((x) => ({
-    ...x,
-    status: x.status ?? "active",
-  }));
-  const lots = (raw.lots || []).map((x) => ({
-    ...x,
-    status: x.status ?? "active",
-  }));
-  const needs = (raw.needs || []).map((x) => {
-    const status = x.status ?? (x.open ? "open" : "paused");
-    return {
+  const isRow = <T>(x: unknown): x is T => !!x && typeof x === "object";
+  const sites = (Array.isArray(raw.sites) ? raw.sites : [])
+    .filter(isRow<Site>)
+    .map((x) => ({
       ...x,
-      status,
-      open: status === "open",
-    };
-  });
+      status: x.status ?? "active",
+      history: Array.isArray(x.history) ? x.history : [],
+    }));
+  const lots = (Array.isArray(raw.lots) ? raw.lots : [])
+    .filter(isRow<Lot>)
+    .map((x) => {
+      const { _stock: _ignoredStock, ...rest } = x;
+      return {
+        ...rest,
+        status: x.status ?? "active",
+        history: Array.isArray(x.history) ? x.history : [],
+      };
+    });
+  const needs = (Array.isArray(raw.needs) ? raw.needs : [])
+    .filter(isRow<Need>)
+    .map((x) => {
+      const { _demand: _ignoredDemand, ...rest } = x;
+      const status = x.status ?? (x.open ? "open" : "paused");
+      return {
+        ...rest,
+        status,
+        open: status === "open",
+        history: Array.isArray(x.history) ? x.history : [],
+      };
+    });
   return {
     scope: raw.scope,
     version: raw.version ?? 0,
@@ -302,19 +317,33 @@ export function normalizeState(raw: Partial<State> & { scope: string }): State {
     sites,
     lots,
     needs,
-    claims: raw.claims || [],
-    profiles: raw.profiles || [],
-    users: (raw.users || []).map((u) => ({
-      ...u,
-      siteIds: Array.isArray(u.siteIds) ? u.siteIds : [],
-      history: Array.isArray(u.history) ? u.history : [],
-    })),
-    invitations: raw.invitations || [],
-    photos: raw.photos || [],
-    events: (raw.events || []).map((e) => ({
-      ...e,
-      category: e.category ?? "ops",
-    })),
+    claims: (Array.isArray(raw.claims) ? raw.claims : []).filter(isRow<Claim>),
+    profiles: (Array.isArray(raw.profiles) ? raw.profiles : []).filter(
+      isRow<Profile>,
+    ),
+    users: (Array.isArray(raw.users) ? raw.users : [])
+      .filter(isRow<UserRecord>)
+      .map((u) => ({
+        ...u,
+        siteIds: Array.isArray(u.siteIds) ? u.siteIds : [],
+        history: Array.isArray(u.history) ? u.history : [],
+      })),
+    invitations: (Array.isArray(raw.invitations) ? raw.invitations : [])
+      .filter(isRow<Invitation>)
+      .map((inv) => ({
+        ...inv,
+        siteIds: Array.isArray(inv.siteIds) ? inv.siteIds : [],
+        history: Array.isArray(inv.history) ? inv.history : [],
+      })),
+    photos: (Array.isArray(raw.photos) ? raw.photos : []).filter(
+      isRow<PhotoRecord>,
+    ),
+    events: (Array.isArray(raw.events) ? raw.events : [])
+      .filter(isRow<AuditEvent>)
+      .map((e) => ({
+        ...e,
+        category: e.category ?? "ops",
+      })),
   };
 }
 
@@ -363,14 +392,30 @@ export function site(s: State, id: string) {
   return s.sites.find((x) => x.id === id)!;
 }
 
+function validCoords(s: Site | undefined): s is Site {
+  return (
+    !!s &&
+    typeof s.lat === "number" &&
+    typeof s.lng === "number" &&
+    Number.isFinite(s.lat) &&
+    Number.isFinite(s.lng) &&
+    s.lat >= -90 &&
+    s.lat <= 90 &&
+    s.lng >= -180 &&
+    s.lng <= 180
+  );
+}
+
 export function distance(a: Site, b: Site) {
+  if (!validCoords(a) || !validCoords(b)) return Infinity;
   const r = Math.PI / 180,
     h =
       Math.sin(((a.lat - b.lat) * r) / 2) ** 2 +
       Math.cos(a.lat * r) *
         Math.cos(b.lat * r) *
         Math.sin(((a.lng - b.lng) * r) / 2) ** 2;
-  return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+  const km = 12742 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
+  return Number.isFinite(km) ? km : Infinity;
 }
 
 export function load(s: State, user: string) {
@@ -448,6 +493,7 @@ export function matches(
         )
           return [];
         const km = distance(fromSite, toSite);
+        const distancePenalty = Number.isFinite(km) ? km : 1e6;
         const resolvedPriority = resolveNeedPriority(
           n.priority,
           weatherMap?.[n.site],
@@ -458,7 +504,7 @@ export function matches(
           urgency.indexOf(resolvedPriority) * 100 +
           wx.scoreBoost +
           (10 * Math.min(qty, gap)) / gap -
-          km;
+          distancePenalty;
         return [
           {
             l,
@@ -472,7 +518,9 @@ export function matches(
         ];
       });
     })
-    .sort((a, b) => b.score - a.score || a.n.id.localeCompare(b.n.id));
+    .sort((a, b) =>
+      a.score === b.score ? a.n.id.localeCompare(b.n.id) : b.score - a.score,
+    );
 }
 
 export function audit(s: State) {

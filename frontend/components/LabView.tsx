@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { type State, audit, matches } from "../../packages/shared";
 import { api } from "../api";
 import { useI18n } from "../i18n/context";
@@ -7,6 +7,12 @@ export function LabView() {
   const { t, hi } = useI18n();
   const [report, setReport] = useState("");
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   async function run(n: number) {
     setBusy(true);
@@ -47,7 +53,7 @@ export function LabView() {
             return "201 · " + Math.round(performance.now() - start) + "ms";
           } catch (e: any) {
             return (
-              (e.status || "ERR") +
+              (e?.status || "ERR") +
               " · " +
               Math.round(performance.now() - start) +
               "ms"
@@ -87,15 +93,19 @@ export function LabView() {
       const okCount = result.filter((x) => x.startsWith("201")).length;
       const conflictCount = result.filter((x) => x.startsWith("409")).length;
       const auditErrs = audit(s).length;
-      setReport(
-        hi
-          ? `${okCount} सफल · ${conflictCount} टकराव\n${changed.surplus} इकाइयाँ पुनर्निर्देशित · ${auditErrs} ऑडिट त्रुटियाँ\n\n${result.join("\n")}`
-          : `${okCount} successful · ${conflictCount} conflicts\n${changed.surplus} units redirected · ${auditErrs} audit errors\n\n${result.join("\n")}`,
-      );
+      if (mountedRef.current) {
+        setReport(
+          hi
+            ? `${okCount} सफल · ${conflictCount} टकराव\n${changed.surplus} इकाइयाँ पुनर्निर्देशित · ${auditErrs} ऑडिट त्रुटियाँ\n\n${result.join("\n")}`
+            : `${okCount} successful · ${conflictCount} conflicts\n${changed.surplus} units redirected · ${auditErrs} audit errors\n\n${result.join("\n")}`,
+        );
+      }
     } catch (e: any) {
-      setReport(e.message || t("Lab run failed", "लैब परीक्षण विफल रहा"));
+      if (mountedRef.current) {
+        setReport(e?.message || t("Lab run failed", "लैब परीक्षण विफल रहा"));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 

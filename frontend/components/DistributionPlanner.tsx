@@ -9,8 +9,10 @@ import {
   isOpenNeed,
   stock,
 } from "../../packages/shared";
+import { evaluateMatchWeather } from "../../packages/weather-policy";
 import { useI18n } from "../i18n/context";
 import { EmptyState, StatusBadge } from "./Shared";
+import { useWeatherContext } from "./weather/weatherContext";
 
 type PlannerSuggestion = {
   id: string;
@@ -43,19 +45,30 @@ const PRIORITY_RANK: Record<string, number> = {
  */
 export function DistributionPlanner({ s }: { s: State }) {
   const { t, hi, itemName, statusName } = useI18n();
+  const { weatherMap, weatherConfig } = useWeatherContext();
   const suggestions = useMemo<PlannerSuggestion[]>(() => {
-    const activePoints = s.sites.filter(
+    const sites = s.sites ?? [];
+    const lots = s.lots ?? [];
+    const needs = s.needs ?? [];
+    const activePoints = sites.filter(
       (x) => x.kind === "point" && isActiveSite(x),
     );
     const pointMap = new Map(activePoints.map((x) => [x.id, x]));
-    const siteMap = new Map(s.sites.map((x) => [x.id, x]));
+    const siteMap = new Map(sites.map((x) => [x.id, x]));
+    const remaining = new Map<string, number>();
+    for (const l of lots) {
+      if (clean(l) && pointMap.has(l.site)) {
+        const left = stock(s, l).left;
+        if (left > 0) remaining.set(l.id, left);
+      }
+    }
 
-    const openNeeds = s.needs
+    const openNeeds = needs
       .filter((n) => isOpenNeed(n) && demand(s, n).gap > 0)
       .sort(
         (a, b) =>
-          (PRIORITY_RANK[effectiveNeedPriority(s, b)] || 0) -
-            (PRIORITY_RANK[effectiveNeedPriority(s, a)] || 0) ||
+          (PRIORITY_RANK[effectiveNeedPriority(s, b, weatherMap, weatherConfig)] || 0) -
+            (PRIORITY_RANK[effectiveNeedPriority(s, a, weatherMap, weatherConfig)] || 0) ||
           demand(s, b).gap - demand(s, a).gap,
       );
 
@@ -66,24 +79,38 @@ export function DistributionPlanner({ s }: { s: State }) {
       const d = demand(s, n);
       const validCoords = Number.isFinite(sh.lat) && Number.isFinite(sh.lng);
 
-      const candidateLots = s.lots
-        .filter((l) => {
-          if (!clean(l) || l.item !== n.item || !pointMap.has(l.site)) return false;
-          if (n.size !== "Any" && l.size !== n.size) return false;
-          return l.warmth >= n.warmth && stock(s, l).left > 0;
-        })
+      const candidateLots = lots
         .map((l) => {
-          const pt = pointMap.get(l.site)!;
+          const avail = remaining.get(l.id) ?? 0;
+          if (avail <= 0 || l.item !== n.item) return null;
+          if (n.size !== "Any" && l.size !== n.size) return null;
+          const wx = evaluateMatchWeather(
+            l.warmth,
+            n.warmth,
+            false,
+            weatherMap?.[n.site],
+            s.low,
+            weatherConfig,
+            l.item,
+          );
+          if (!wx.eligible) return null;
+          const pt = pointMap.get(l.site);
+          if (!pt) return null;
           const dist =
             validCoords && Number.isFinite(pt.lat) && Number.isFinite(pt.lng)
               ? distance(pt, sh)
               : null;
-          return { l, pt, avail: stock(s, l).left, dist };
+          return { l, pt, avail, dist, wx };
         })
-        .sort((a, b) => (a.dist ?? 9999) - (b.dist ?? 9999) || b.avail - a.avail);
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || b.avail - a.avail);
 
       const best = candidateLots[0] ?? null;
-      const effectivePriority = effectiveNeedPriority(s, n);
+      const suggestedQty = best ? Math.min(d.gap, best.avail) : 0;
+      if (best && suggestedQty > 0) {
+        remaining.set(best.l.id, best.avail - suggestedQty);
+      }
+      const effectivePriority = effectiveNeedPriority(s, n, weatherMap, weatherConfig);
       const reasons: string[] = [
         hi
           ? `${statusName(effectivePriority)} अनुरोध: ${d.gap} ${itemName(n.item)} की कमी (${d.incoming} आ रहा है)।`
@@ -93,14 +120,15 @@ export function DistributionPlanner({ s }: { s: State }) {
         const distNote =
           best.dist !== null
             ? hi
-              ? `${best.dist.toFixed(1)} किमी दूर`
-              : `${best.dist.toFixed(1)} km away`
+              ? `${best.dist.toFixed(1)} किमी सीधी दूरी`
+              : `${best.dist.toFixed(1)} km straight-line`
             : t("distance unavailable", "दूरी उपलब्ध नहीं");
         reasons.push(
           hi
             ? `निकटतम उपयोगी लॉट ${best.l.id} (${best.pt.name}) में ${best.avail} आवंटन-मुक्त इकाइयाँ (${distNote})।`
             : `Nearest usable lot ${best.l.id} at ${best.pt.name} has ${best.avail} unallocated (${distNote}).`,
         );
+        if (best.wx.minTempC !== null) reasons.push(best.wx.explanation);
       } else {
         reasons.push(
           t(
@@ -127,12 +155,12 @@ export function DistributionPlanner({ s }: { s: State }) {
         sourceLotId: best?.l.id ?? null,
         sourceAvailable: best?.avail ?? 0,
         distanceKm: best?.dist ?? null,
-        suggestedQty: best ? Math.min(d.gap, best.avail) : 0,
+        suggestedQty,
         reasons,
       });
     }
     return rows;
-  }, [s, t, hi, itemName, statusName]);
+  }, [s, weatherMap, weatherConfig, t, hi, itemName, statusName]);
 
   return (
     <article>
@@ -204,8 +232,8 @@ export function DistributionPlanner({ s }: { s: State }) {
                   <td className="tabular">
                     {r.distanceKm !== null
                       ? hi
-                        ? `${r.distanceKm.toFixed(1)} किमी`
-                        : `${r.distanceKm.toFixed(1)} km`
+                        ? `${r.distanceKm.toFixed(1)} किमी सीधी दूरी`
+                        : `${r.distanceKm.toFixed(1)} km straight-line`
                       : t("Unavailable", "अनुपलब्ध")}
                   </td>
                   <td className="tabular">

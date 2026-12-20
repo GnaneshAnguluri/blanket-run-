@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, KeyRound, Languages, Snowflake, UserPlus } from "lucide-react";
 import {
   acceptInvitationApi,
@@ -61,6 +61,7 @@ export function AuthView({
     null,
   );
   const [invitePassword, setInvitePassword] = useState("");
+  const previewReqIdRef = useRef(0);
   const { theme, toggleTheme } = useTheme();
 
   function switchMode(next: AuthMode) {
@@ -117,7 +118,7 @@ export function AuthView({
       onAuthenticated();
     } catch (err: any) {
       if (created) {
-        setPrefillUser(uname); setSignupPassword(""); setMode("signin");
+        setPrefillUser(uname); setSignupPassword(""); setMode("signin"); onModeChange?.("signin");
         setNotice(t("Account created. Sign in with your new username and password.", "खाता बन गया है। अपने नए उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।"));
       } else {
         setError(err.message || t("Could not create account", "खाता नहीं बन सका"));
@@ -129,12 +130,18 @@ export function AuthView({
     if (busy) return;
     const token = inviteToken.trim();
     if (!token) { setError(t("Paste your invitation token first.", "पहले अपना आमंत्रण टोकन पेस्ट करें।")); return; }
+    const reqId = ++previewReqIdRef.current;
     setBusy(true); setError(""); setNotice(""); setInvitePreview(null);
     try {
-      setInvitePreview(await previewInvitation(token));
+      const preview = await previewInvitation(token);
+      if (reqId !== previewReqIdRef.current) return;
+      setInvitePreview(preview);
     } catch (err: any) {
+      if (reqId !== previewReqIdRef.current) return;
       setError(err.message || t("Could not preview invitation", "आमंत्रण देखा नहीं जा सका"));
-    } finally { setBusy(false); }
+    } finally {
+      if (reqId === previewReqIdRef.current) setBusy(false);
+    }
   }
 
   async function handleAcceptInvite(e: React.FormEvent<HTMLFormElement>) {
@@ -154,7 +161,7 @@ export function AuthView({
       if (!local) { onAuthenticated(); }
     } catch (err: any) {
       if (accepted) {
-        setPrefillUser(uname); setInvitePassword(""); setMode("signin");
+        setPrefillUser(uname); setInvitePassword(""); setMode("signin"); onModeChange?.("signin");
         setNotice(t("Invitation accepted. Sign in with your new credentials.", "आमंत्रण स्वीकार कर लिया गया। अपने नए विवरण से साइन इन करें।"));
       } else {
         setError(err.message || t("Could not accept invitation", "आमंत्रण स्वीकार नहीं हो सका"));
@@ -290,7 +297,7 @@ export function AuthView({
         {mode === "invite" && (
           <InviteAuthSection
             inviteToken={inviteToken}
-            onTokenChange={(val) => { setInviteToken(val); setInvitePreview(null); }}
+            onTokenChange={(val) => { previewReqIdRef.current += 1; setInviteToken(val); setInvitePreview(null); }}
             invitePreview={invitePreview}
             invitePassword={invitePassword}
             onPasswordChange={setInvitePassword}

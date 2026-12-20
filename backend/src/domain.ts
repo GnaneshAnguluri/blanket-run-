@@ -1,4 +1,10 @@
-import { randomBytes, randomInt, randomUUID, createHash } from "node:crypto";
+import {
+  randomBytes,
+  randomInt,
+  randomUUID,
+  createHash,
+  timingSafeEqual,
+} from "node:crypto";
 import { z } from "zod";
 import type {
   ShelterWeatherRecord,
@@ -42,11 +48,24 @@ import {
   needState,
   isOpenNeed,
   normalizeState,
+  resolveNeedPriority,
 } from "../../packages/shared.ts";
 
 export const id = () => randomUUID().slice(0, 8).toUpperCase();
 export const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+
+export function safeEqualHex(a: string, b: string | undefined): boolean {
+  if (typeof b !== "string" || a.length !== b.length) return false;
+  try {
+    const bufA = Buffer.from(a, "hex");
+    const bufB = Buffer.from(b, "hex");
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
 
 export class Problem extends Error {
   constructor(
@@ -411,6 +430,7 @@ const input = z.object({
   inviteAction: z.enum(["approve", "reject", "revoke"]).optional(),
   expiresInHours: optionalNumber(1, 168),
   requireApproval: z.boolean().optional(),
+  maxCount: optionalInt(1, 45),
 });
 
 function allocate(s: State, now: number) {
@@ -426,7 +446,7 @@ function allocate(s: State, now: number) {
       .sort(
         (a, b) =>
           Number(b.status === "Reserved") - Number(a.status === "Reserved") ||
-          km(b) - km(a) ||
+          (km(a) === km(b) ? 0 : km(b) - km(a)) ||
           b.created - a.created,
       );
     for (const c of ordered) {
@@ -792,8 +812,24 @@ export function change(
         }
         l.condition = b.condition;
       }
-      if (b.size !== undefined) l.size = b.size;
-      if (b.warmth !== undefined) l.warmth = b.warmth;
+      if (b.size !== undefined) {
+        if (st.incoming > 0 && b.size !== l.size) {
+          throw new Problem(
+            "Size cannot be changed while active claims exist.",
+            409,
+          );
+        }
+        l.size = b.size;
+      }
+      if (b.warmth !== undefined) {
+        if (st.incoming > 0 && b.warmth < l.warmth) {
+          throw new Problem(
+            "Warmth cannot be lowered while active claims exist.",
+            409,
+          );
+        }
+        l.warmth = b.warmth;
+      }
       if (b.source !== undefined) l.source = b.source;
       if (b.notes !== undefined) l.notes = b.notes;
       const after = {
@@ -1064,6 +1100,12 @@ export function change(
         weatherOptions?.weatherConfig,
       ).find((x) => x.l.id === b.lot && x.n.id === b.need);
       requireThat(m, "Bundle unavailable, request changed or vehicle full.");
+      const resolvedPriority = resolveNeedPriority(
+        m.n.priority,
+        weatherOptions?.weatherMap?.[m.n.site],
+        s.low,
+        weatherOptions?.weatherConfig,
+      );
       const c: Claim = {
         scope,
         user,
@@ -1074,7 +1116,7 @@ export function change(
         status: "Reserved",
         surplus: 0,
         created: now,
-        expires: now + (m.n.priority === "Critical" ? 45 : 90) * 60000,
+        expires: now + (resolvedPriority === "Critical" ? 45 : 90) * 60000,
       };
       s.claims.unshift(c);
       resource = c.id;
@@ -1371,6 +1413,7 @@ export function change(
             "Only pending invitations can be approved.",
             409,
           );
+          requireThat(inv.expiresAt > now, "Invitation has expired.", 409);
           inv.status = "approved";
           inv.decidedBy = user;
           inv.decidedAt = now;
@@ -1383,8 +1426,8 @@ export function change(
           );
           if (!isAdminRole(p.role)) {
             requireThat(
-              inv.role === "volunteer",
-              "Coordinators can only reject volunteer invitations.",
+              inv.role === "volunteer" && inv.createdBy === user,
+              "Coordinators can only reject volunteer invitations they created.",
               403,
             );
           }
@@ -1436,16 +1479,21 @@ export function change(
       s.low = b.low;
       detail += " · " + b.low;
       break;
-    case "expire":
+    case "expire": {
       requireThat(p.role === "system", "Scheduled service only.", 403);
+      const limit = b.maxCount ?? 45;
+      let expiredCount = 0;
       for (const c of s.claims) {
+        if (expiredCount >= limit) break;
         if (c.status === "Reserved" && c.expires <= now) {
           c.status = "Expired";
           c.surplus = 0;
+          expiredCount++;
           detail += " · " + c.id;
         }
       }
       break;
+    }
     default: {
       const c = s.claims.find((x) => x.id === b.claim);
       requireThat(c && active(c));
@@ -1470,6 +1518,10 @@ export function change(
           c.expires += 1800000;
           break;
         case "release":
+          requireThat(
+            c.status === "Reserved",
+            "Picked-up claims cannot be released; deliver or reroute instead.",
+          );
           c.status = "Released";
           c.surplus = 0;
           break;
@@ -1581,7 +1633,7 @@ export function change(
             "Too many attempts. Wait five minutes.",
             429,
           );
-          if (hash(n.id + b.pin) !== n.hash) {
+          if (!safeEqualHex(hash(n.id + b.pin), n.hash)) {
             n.attempts = (n.attempts ?? 0) + 1;
             if (n.attempts >= 5) {
               n.lock = now + 300000;

@@ -75,11 +75,12 @@ test("refreshOrgWeather deduplicates, reuses grid cache, skips recent, flags mis
   assert.equal(r2.missingCoords, 1);
   assert.equal(calls, 1);
 
-  // Forced refresh hits store.getGridCache for first shelter and dedups second in-run
+  // Forced manual refresh bypasses store.getGridCache and fetches fresh data once, deduping the second shelter in-run
   const r3 = await refreshOrgWeather({ scope: "Delhi", sites: s.sites, store, client, now: NOW + 60_000, force: true });
-  assert.equal(r3.cacheHits, 1);
+  assert.equal(r3.fetched, 1);
+  assert.equal(r3.cacheHits, 0);
   assert.equal(r3.dedupSaved, 1);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test("refreshOrgWeather preserves good forecast on error or invalid payload and tracks staleness", async () => {

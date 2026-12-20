@@ -17,6 +17,9 @@ export function AuditView({ s }: { s: State }) {
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
   const mountedRef = useRef(true);
+  const reqIdRef = useRef(0);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -24,29 +27,39 @@ export function AuditView({ s }: { s: State }) {
   }, []);
 
   const runVerify = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     setVerifying(true);
     setVerifyError("");
     try {
       const res = await fetchAuditVerify();
-      if (mountedRef.current) setVerify(res);
+      if (mountedRef.current && reqId === reqIdRef.current) setVerify(res);
     } catch (e: any) {
-      if (mountedRef.current) setVerifyError(e.message || "Could not verify ledger");
+      if (mountedRef.current && reqId === reqIdRef.current) {
+        setVerifyError(
+          e?.message ||
+            tRef.current("Could not verify ledger", "खाता सत्यापित नहीं किया जा सका"),
+        );
+      }
     } finally {
-      if (mountedRef.current) setVerifying(false);
+      if (mountedRef.current && reqId === reqIdRef.current) setVerifying(false);
     }
   }, []);
 
   useEffect(() => {
     void runVerify();
-  }, [runVerify]);
+  }, [runVerify, s.version]);
 
   const filteredEvents = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return s.events.filter((x) => {
+    const events = Array.isArray(s.events) ? s.events : [];
+    return events.filter((x) => {
       const cat = x.category ?? "ops";
       if (category !== "all" && cat !== category) return false;
       if (!q) return true;
-      return JSON.stringify(x).toLowerCase().includes(q);
+      return [x.id, x.user, x.detail, x.resource ?? "", x.reason ?? "", cat]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
     });
   }, [s.events, filter, category]);
 
@@ -64,7 +77,7 @@ export function AuditView({ s }: { s: State }) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(objectUrl);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   }
 
   return (

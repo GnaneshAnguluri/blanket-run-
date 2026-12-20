@@ -35,12 +35,17 @@ export function UsersView({
 }) {
   const { t, hi, roleName, statusName } = useI18n();
   const isAdmin = person.role === "admin";
-  const [usersData, setUsersData] = useState<UserRecord[]>(s.users);
-  const [invitesData, setInvitesData] = useState<Invitation[]>(s.invitations);
+  const [usersData, setUsersData] = useState<UserRecord[]>(() =>
+    Array.isArray(s.users) ? s.users : [],
+  );
+  const [invitesData, setInvitesData] = useState<Invitation[]>(() =>
+    Array.isArray(s.invitations) ? s.invitations : [],
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | Role>("all");
+  const [editError, setEditError] = useState("");
 
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [editSiteIds, setEditSiteIds] = useState<string[]>([]);
@@ -58,10 +63,11 @@ export function UsersView({
     entries?: HistoryEntry[];
   } | null>(null);
 
-  const fallbackUsersRef = useRef(s.users);
-  const fallbackInvitesRef = useRef(s.invitations);
-  fallbackUsersRef.current = s.users;
-  fallbackInvitesRef.current = s.invitations;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const filterRoles: readonly Role[] = isAdmin
+    ? roles
+    : (["volunteer", "point_manager", "shelter_staff"] as const);
 
   useEffect(() => {
     let activeReq = true;
@@ -70,14 +76,15 @@ export function UsersView({
     fetchUsers()
       .then((data) => {
         if (!activeReq) return;
-        setUsersData(data.users);
-        setInvitesData(data.invitations);
+        setUsersData(Array.isArray(data?.users) ? data.users : []);
+        setInvitesData(Array.isArray(data?.invitations) ? data.invitations : []);
       })
       .catch((e: any) => {
         if (!activeReq) return;
-        setLoadError(e.message || "Could not load users");
-        setUsersData(fallbackUsersRef.current);
-        setInvitesData(fallbackInvitesRef.current);
+        setLoadError(
+          e?.message ||
+            tRef.current("Could not load users", "उपयोगकर्ता लोड नहीं हो सके"),
+        );
       })
       .finally(() => {
         if (activeReq) setLoading(false);
@@ -128,7 +135,7 @@ export function UsersView({
           <SearchInput value={search} onChange={setSearch} placeholder={t("Search name, username, email...", "नाम, उपयोगकर्ता नाम, ईमेल खोजें...")} />
           <select aria-label={t("Filter by role", "भूमिका से फ़िल्टर करें")} style={{ width: "auto", minWidth: 160 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as "all" | Role)}>
             <option value="all">{t("All roles", "सभी भूमिकाएँ")}</option>
-            {roles.map((r) => <option key={r} value={r}>{roleName(r)}</option>)}
+            {filterRoles.map((r) => <option key={r} value={r}>{roleName(r)}</option>)}
           </select>
         </FilterBar>
 
@@ -152,12 +159,12 @@ export function UsersView({
                     <td><b>{u.displayName || u.id}</b><small>{u.id} · {u.email}{u.phone ? ` · ${u.phone}` : ""}</small></td>
                     <td><StatusBadge label={roleName(u.role)} tone={u.role} /></td>
                     <td><StatusBadge label={statusName(u.status)} tone={u.status} /></td>
-                    <td><small>{editKind ? siteNames(s.sites, u.siteIds) : t("All / Org-wide", "सभी / संगठन-व्यापी")}</small></td>
+                    <td><small>{editKind ? siteNames(s.sites, u.siteIds, t("All / None", "सभी / कोई नहीं")) : t("All / Org-wide", "सभी / संगठन-व्यापी")}</small></td>
                     <td>
                       <div className="row table-actions">
-                        <button type="button" className="sm" disabled={busy} onClick={() => { setEditingUser(u); setEditSiteIds([...u.siteIds]); }}><Edit3 /> {t("Edit", "संपादित करें")}</button>
+                        <button type="button" className="sm" disabled={busy} onClick={() => { setEditingUser(u); setEditSiteIds([...(Array.isArray(u.siteIds) ? u.siteIds : [])]); setEditError(""); }}><Edit3 /> {t("Edit", "संपादित करें")}</button>
                         {isAdmin && !isSelf && (
-                          <button type="button" className="sm" disabled={busy} onClick={() => { setRoleUser(u); setTargetRole(u.role); setRoleSiteIds([...u.siteIds]); setRoleReason(""); setConfirmRoleOpen(false); }}>{t("Change role", "भूमिका बदलें")}</button>
+                          <button type="button" className="sm" disabled={busy} onClick={() => { setRoleUser(u); setTargetRole(u.role); setRoleSiteIds([...(Array.isArray(u.siteIds) ? u.siteIds : [])]); setRoleReason(""); setConfirmRoleOpen(false); }}>{t("Change role", "भूमिका बदलें")}</button>
                         )}
                         {!isSelf && u.status === "active" && (
                           <button type="button" className="sm danger" disabled={busy} onClick={() => setStatusTarget({ user: u, nextStatus: "suspended" })}>{t("Suspend", "निलंबित करें")}</button>
@@ -183,14 +190,20 @@ export function UsersView({
       </article>
 
       {editingUser && (
-        <Modal title={`${t("Edit user", "उपयोगकर्ता संपादित करें")} - ${editingUser.id}`} onClose={() => setEditingUser(null)}>
+        <Modal title={`${t("Edit user", "उपयोगकर्ता संपादित करें")} - ${editingUser.id}`} onClose={() => { setEditingUser(null); setEditError(""); }}>
           <form onSubmit={async (e) => {
             e.preventDefault();
             const f = values(e.currentTarget);
+            const displayName = String(f.displayName || "").trim();
+            if (!displayName) {
+              setEditError(t("Display name is required.", "प्रदर्शित नाम आवश्यक है।"));
+              return;
+            }
+            setEditError("");
             const kind = siteKindForRole(editingUser.role);
             const ok = await submit("user_update", {
               userId: editingUser.id,
-              displayName: String(f.displayName || "").trim(),
+              displayName,
               phone: String(f.phone || "").trim(),
               ...(kind ? { siteIds: editSiteIds } : {}),
               reason: String(f.reason || "").trim() || undefined,
@@ -206,6 +219,7 @@ export function UsersView({
               </div>
             )}
             <label>{t("Note / reason (optional)", "टिप्पणी / कारण (वैकल्पिक)")}<input name="reason" maxLength={300} /></label>
+            {editError && <small className="text-danger" role="alert">{editError}</small>}
             <button className="primary" disabled={busy}>{t("Save user", "उपयोगकर्ता सहेजें")}</button>
           </form>
         </Modal>
@@ -219,7 +233,9 @@ export function UsersView({
               const r = val as Role;
               setTargetRole(r);
               const k = siteKindForRole(r);
-              setRoleSiteIds(k ? roleUser.siteIds.filter((sid) => s.sites.some((st) => st.id === sid && st.kind === k)) : []);
+              const safeUserSites = Array.isArray(roleUser.siteIds) ? roleUser.siteIds : [];
+              const safeSites = Array.isArray(s.sites) ? s.sites : [];
+              setRoleSiteIds(k ? safeUserSites.filter((sid) => safeSites.some((st) => st.id === sid && st.kind === k)) : []);
             }} options={roles.map((r) => ({ value: r, label: roleName(r) }))} />
             {siteKindForRole(targetRole) && (
               <div>
