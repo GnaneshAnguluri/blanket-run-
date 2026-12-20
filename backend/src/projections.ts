@@ -155,6 +155,16 @@ function coordinatorProfile(profile: Profile): Profile {
   };
 }
 
+function coordinatorUser(u: UserRecord, actorId: string): UserRecord {
+  const { phone, ...rest } = u;
+  return {
+    ...rest,
+    ...(u.id === actorId && phone !== undefined ? { phone } : {}),
+    siteIds: [...u.siteIds],
+    history: [],
+  };
+}
+
 function assertReadablePrincipal(s: State, p: Person): void {
   if (p.role === "system") {
     throw new Problem("Access denied", 403);
@@ -199,14 +209,12 @@ export function projectState(s: State, p: Person): State {
       lots: s.lots.map((l) => fullLot(s, l)),
       needs: s.needs.map((n) => sanitizedNeed(s, n)),
       claims: s.claims.map((c) => ({ ...c })),
-      profiles: s.profiles.map(coordinatorProfile),
+      profiles: s.profiles.map((profile) =>
+        profile.id === p.id ? { ...profile } : coordinatorProfile(profile),
+      ),
       users: s.users
         .filter((u) => !isPrivilegedRole(u.role))
-        .map((u) => ({
-          ...u,
-          siteIds: [...u.siteIds],
-          history: [],
-        })),
+        .map((u) => coordinatorUser(u, p.id)),
       invitations: s.invitations
         .filter((inv) => !isPrivilegedRole(inv.role))
         .map(sanitizedInvitation),
@@ -377,11 +385,7 @@ export function projectUsers(
   return {
     users: s.users
       .filter((u) => !isPrivilegedRole(u.role))
-      .map((u) => ({
-        ...u,
-        siteIds: [...u.siteIds],
-        history: [],
-      })),
+      .map((u) => coordinatorUser(u, p.id)),
     invitations: s.invitations
       .filter((inv) => !isPrivilegedRole(inv.role))
       .map(sanitizedInvitation),

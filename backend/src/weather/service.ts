@@ -246,6 +246,9 @@ export async function buildOrgWeatherSummary(
     scope: s.scope,
     attribution: { text: OPEN_METEO_ATTRIBUTION_TEXT, url: OPEN_METEO_ATTRIBUTION_URL },
     ...(p.role === "admin" ? { config } : {}),
+    ...(p.role === "coordinator" || p.role === "shelter_staff"
+      ? { policy: { coldThresholds: { ...config.coldThresholds } } }
+      : {}),
     shelters: views,
     alerts,
     stats,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { History, Image as ImageIcon } from "lucide-react";
 import type { HistoryEntry } from "../../../packages/shared";
 import { fetchPhotoUrl } from "../../api";
@@ -38,7 +38,7 @@ export function HistoryList({ entries }: { entries?: HistoryEntry[] }) {
             key={`${entry.time}-${entry.action}-${idx}`}
           >
             <div className="between">
-              <b>{entry.action.replace(/_/g, " ")}</b>
+              <b>{String(entry.action || "update").replace(/_/g, " ")}</b>
               <small>
                 {formatLocaleDate(entry.time, {
                   day: "2-digit",
@@ -113,6 +113,8 @@ export function PhotoPreviewModal({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const resolvedTitle = title ?? t("Photo preview", "फ़ोटो पूर्वावलोकन");
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
@@ -129,7 +131,7 @@ export function PhotoPreviewModal({
       })
       .catch((e: Error) => {
         if (activeReq) {
-          setError(e.message || t("Could not load photo", "फ़ोटो लोड नहीं हो सकी"));
+          setError(e.message || tRef.current("Could not load photo", "फ़ोटो लोड नहीं हो सकी"));
         }
       })
       .finally(() => {
@@ -138,7 +140,7 @@ export function PhotoPreviewModal({
     return () => {
       activeReq = false;
     };
-  }, [photoKey, retryCount, t]);
+  }, [photoKey, retryCount]);
 
   return (
     <Modal title={resolvedTitle} onClose={onClose} wide>

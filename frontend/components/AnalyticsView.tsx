@@ -22,15 +22,19 @@ export function AnalyticsView({
   submit?: SubmitFn;
 }) {
   const { t, hi, statusName } = useI18n();
-  const runs = useMemo(() => s.claims.filter(active), [s.claims]);
+  const claims = useMemo(() => (Array.isArray(s.claims) ? s.claims : []), [s.claims]);
+  const lots = useMemo(() => (Array.isArray(s.lots) ? s.lots : []), [s.lots]);
+  const sites = useMemo(() => (Array.isArray(s.sites) ? s.sites : []), [s.sites]);
+  const needs = useMemo(() => (Array.isArray(s.needs) ? s.needs : []), [s.needs]);
+  const runs = useMemo(() => claims.filter(active), [claims]);
   const moving = useMemo(() => runs.filter((c) => c.status !== "Reserved"), [runs]);
-  const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const held = sum(s.lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
-  const delivered = sum(s.lots, (l) => stock(s, l).delivered);
+  const available = sum(lots, (l) => (clean(l) ? stock(s, l).left : 0));
+  const held = sum(lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
+  const delivered = sum(lots, (l) => stock(s, l).delivered);
 
   const deliveredClaims = useMemo(
-    () => s.claims.filter((c) => c.status === "Delivered"),
-    [s.claims],
+    () => claims.filter((c) => c.status === "Delivered"),
+    [claims],
   );
   const locationName = (id: string) => site(s, id)?.name || id;
   const lotCountText = (units: number, count: number) =>
@@ -47,7 +51,7 @@ export function AnalyticsView({
       shelterInactive: 0,
       shelterArchived: 0,
     };
-    for (const st of s.sites) {
+    for (const st of sites) {
       const status = st.status ?? "active";
       if (st.kind === "point") {
         if (status === "active") counts.pointActive++;
@@ -60,7 +64,7 @@ export function AnalyticsView({
       }
     }
     return counts;
-  }, [s.sites]);
+  }, [sites]);
 
   const lotBreakdown = useMemo(() => {
     const res = {
@@ -73,7 +77,7 @@ export function AnalyticsView({
       archivedLots: 0,
       archivedUnits: 0,
     };
-    for (const l of s.lots) {
+    for (const l of lots) {
       if (!isActiveLot(l)) {
         res.archivedLots++;
         res.archivedUnits += l.qty;
@@ -89,13 +93,13 @@ export function AnalyticsView({
       }
     }
     return res;
-  }, [s]);
+  }, [s, lots]);
 
   return (
     <div className="stack">
       <div className="kpis">
         <MetricSummary icon={Package} label={t("Available", "उपलब्ध")} value={available} sublabel={t("Clean items", "स्वच्छ सामग्री")} tone="success" />
-        <MetricSummary icon={Shirt} label={t("Quarantined", "अलग रखी सामग्री")} value={held} sublabel={t("Awaiting wash", "धुलाई प्रतीक्षित")} tone="warning" />
+        <MetricSummary icon={Shirt} label={t("Quarantined", "अलग रखी सामग्री")} value={held} sublabel={t("Awaiting cleaning", "धुलाई प्रतीक्षित")} tone="warning" />
         <MetricSummary icon={Truck} label={t("In transit", "मार्ग में")} value={sum(moving, (c) => c.qty)} sublabel={hi ? `${moving.length} फेरे` : plural(moving.length, "run")} tone="secondary" />
         <MetricSummary icon={CheckCircle2} label={t("Delivered", "वितरित")} value={delivered} sublabel={t("Verified items", "सत्यापित सामग्री")} tone="primary" />
       </div>
@@ -148,15 +152,20 @@ export function AnalyticsView({
               </thead>
               <tbody>
                 {deliveredClaims.map((c) => {
-                  const need = s.needs.find((n) => n.id === c.need);
+                  const need = needs.find((n) => n.id === c.need);
                   const dest = need ? locationName(need.site) : c.need;
-                  const mins = Math.round(((c.done || c.created) - c.created) / 60000);
+                  const diffMs = (c.done || c.created) - c.created;
+                  const durationLabel = Number.isFinite(diffMs)
+                    ? hi
+                      ? `${Math.max(0, Math.round(diffMs / 60000))} मिनट`
+                      : `${Math.max(0, Math.round(diffMs / 60000))} min`
+                    : "—";
                   return (
                     <tr key={c.id}>
                       <td><b>{c.user}</b><small>{c.id}</small></td>
                       <td>{dest}</td>
                       <td className="tabular">{hi ? `${c.qty} वस्तुएँ` : `${c.qty} items`}</td>
-                      <td className="tabular">{hi ? `${mins} मिनट` : `${mins} min`}</td>
+                      <td className="tabular">{durationLabel}</td>
                       <td><StatusBadge label={statusName("Delivered")} tone="Delivered" /></td>
                       <td><PhotoButton photoKey={c.photo} title={`${t("Delivery", "डिलीवरी")} ${c.id}`} /></td>
                     </tr>
@@ -173,10 +182,10 @@ export function AnalyticsView({
           <h2>{t("Unmet needs by ward", "वार्ड के अनुसार अपूर्ण अनुरोध")}</h2>
         </div>
         <div className="shelter-grid">
-          {s.sites
+          {sites
             .filter((x) => x.kind === "shelter")
             .map((x) => {
-              const shelterNeeds = s.needs.filter((n) => n.site === x.id);
+              const shelterNeeds = needs.filter((n) => n.site === x.id);
               const st = x.status ?? "active";
               return (
                 <section className="shelter-card" key={x.id}>

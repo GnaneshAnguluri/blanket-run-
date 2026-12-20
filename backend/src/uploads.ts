@@ -128,6 +128,24 @@ export interface ReencodePhotoParams {
   expectedOrg: string;
   expectedCity: string;
   expectedOwnerSub: string;
+  deleteRaw?: boolean;
+}
+
+export async function deleteRawPhoto(
+  client: SendClient,
+  bucket: string,
+  rawKey: string,
+): Promise<void> {
+  try {
+    await client.send(
+      new DeleteObjectCommand({
+        Bucket: bucket,
+        Key: rawKey,
+      }),
+    );
+  } catch {
+    // Lifecycle rule expires raw/ objects after 1 day if delete fails.
+  }
 }
 
 export async function reencodePhotoToClean(
@@ -146,12 +164,24 @@ export async function reencodePhotoToClean(
   }
 
   const site = params.rawKey.split("/")[3];
-  const object = await client.send(
-    new GetObjectCommand({
-      Bucket: params.bucket,
-      Key: params.rawKey,
-    }),
-  );
+  let object: any;
+  try {
+    object = await client.send(
+      new GetObjectCommand({
+        Bucket: params.bucket,
+        Key: params.rawKey,
+      }),
+    );
+  } catch (err: any) {
+    if (
+      err?.name === "NoSuchKey" ||
+      err?.Code === "NoSuchKey" ||
+      err?.$metadata?.httpStatusCode === 404
+    ) {
+      throw new Problem("Uploaded photo not found. Please upload again.", 404);
+    }
+    throw err;
+  }
 
   if (
     !object?.Body ||
@@ -193,15 +223,8 @@ export async function reencodePhotoToClean(
     }),
   );
 
-  try {
-    await client.send(
-      new DeleteObjectCommand({
-        Bucket: params.bucket,
-        Key: params.rawKey,
-      }),
-    );
-  } catch {
-    // Lifecycle rule expires raw/ objects after 1 day if delete fails.
+  if (params.deleteRaw !== false) {
+    await deleteRawPhoto(client, params.bucket, params.rawKey);
   }
 
   return { cleanKey, site };

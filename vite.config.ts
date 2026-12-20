@@ -149,7 +149,7 @@ export default defineConfig({
 
             const pathOnly = req.url.split("?")[0];
             if (pathOnly === "/api/public/centres" && req.method === "GET") {
-              const publicState = await db.read(scope);
+              const publicState = await db.read("demo");
               res.statusCode = 200;
               res.end(
                 JSON.stringify({

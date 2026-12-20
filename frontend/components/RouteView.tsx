@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { List, Map as MapIcon } from "lucide-react";
 import {
   type Claim,
+  type MatchResult,
   type Person,
-  type Site,
   type State,
   active,
   load,
@@ -12,10 +12,12 @@ import {
   site,
   vehicles,
 } from "../../packages/shared";
+import { fetchMatches } from "../api";
 import WinterMap, { type MapFilter } from "../Map";
 import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { ActiveRunCard, MatchedLotCard } from "./RouteCards";
+import { useWeatherContext } from "./weather/weatherContext";
 import {
   ConfirmDialog,
   EmptyState,
@@ -37,28 +39,75 @@ export function RouteView({
   t: (a: string, b: string) => string;
 }) {
   const { t, itemName, statusName, vehicleName, formatLocaleDate } = useI18n();
+  const { weatherMap, weatherConfig } = useWeatherContext();
   const user = person.id;
   const [viewTab, setViewTab] = useState<"stops" | "history">("stops");
   const [mobilePane, setMobilePane] = useState<"list" | "map">("list");
   const [mapFilter, setMapFilter] = useState<MapFilter>("all");
-  const [selectedSite, setSelectedSite] = useState<Site | null>(null);
+  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [returnTarget, setReturnTarget] = useState<Claim | null>(null);
+  const [remoteMatches, setRemoteMatches] = useState<MatchResult[] | null>(null);
+  const matchReqRef = useRef(0);
 
-  const runs = useMemo(() => s.claims.filter(active), [s.claims]);
+  const sites = s.sites ?? [];
+  const lots = s.lots ?? [];
+  const needs = s.needs ?? [];
+  const claims = s.claims ?? [];
+  const selectedSite = useMemo(
+    () => (selectedSiteId ? sites.find((x) => x.id === selectedSiteId) ?? null : null),
+    [sites, selectedSiteId],
+  );
+
+  const runs = useMemo(() => claims.filter(active), [claims]);
   const mine = useMemo(() => runs.filter((c) => c.user === user), [runs, user]);
   const historyClaims = useMemo(
     () =>
-      s.claims
+      claims
         .filter((c) => c.user === user && !active(c))
         .sort((a, b) => (b.done ?? b.created) - (a.done ?? a.created)),
-    [s.claims, user],
-  );
-  const candidates = useMemo(() => matches(s, user), [s, user]);
-  const candidateLots = useMemo(
-    () => Array.from(new Set(candidates.map((x) => x.l))),
-    [candidates],
+    [claims, user],
   );
   const vehicle = mode(s, user);
+  const cap = vehicles[vehicle] ?? vehicles.Walk;
+
+  useEffect(() => {
+    let mounted = true;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setRemoteMatches(null);
+      return () => {
+        mounted = false;
+      };
+    }
+    const id = ++matchReqRef.current;
+    fetchMatches()
+      .then((res) => {
+        if (mounted && id === matchReqRef.current && Array.isArray(res.items)) {
+          setRemoteMatches(res.items);
+        }
+      })
+      .catch(() => {
+        if (mounted && id === matchReqRef.current) setRemoteMatches(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [s.version, user, vehicle, mine.length]);
+
+  const candidates = useMemo(
+    () => remoteMatches ?? matches(s, user, undefined, weatherMap, weatherConfig),
+    [remoteMatches, s, user, weatherMap, weatherConfig],
+  );
+  const candidateLots = useMemo(() => {
+    const seen = new Set<string>();
+    const out: MatchResult["l"][] = [];
+    for (const m of candidates) {
+      if (!seen.has(m.l.id)) {
+        seen.add(m.l.id);
+        out.push(m.l);
+      }
+    }
+    return out;
+  }, [candidates]);
   const used = load(s, user);
   const locationName = (id: string) => site(s, id)?.name || id;
 
@@ -68,7 +117,7 @@ export function RouteView({
         <div className="between">
           <div>
             <h2 className="tabular">
-              {t("Vehicle capacity", "वाहन क्षमता")} · {used} / {vehicles[vehicle]}
+              {t("Vehicle capacity", "वाहन क्षमता")} · {used} / {cap}
             </h2>
             <small>{t("Select your active vehicle to recalculate eligible bundles.", "उपयुक्त बंडल पुनः गिनने के लिए अपना सक्रिय वाहन चुनें।")}</small>
           </div>
@@ -87,7 +136,7 @@ export function RouteView({
           </div>
         </div>
         <div className="bar primary mt-8">
-          <i style={{ width: Math.min(100, (100 * used) / vehicles[vehicle]) + "%" }} />
+          <i style={{ width: Math.min(100, (100 * used) / cap) + "%" }} />
         </div>
       </article>
 
@@ -114,17 +163,17 @@ export function RouteView({
             <span><i className="legend-dot surplus" />{t("Surplus", "अधिशेष")}</span>
           </div>
         </div>
-        <WinterMap s={s} tall filter={mapFilter} onSelectSite={setSelectedSite} />
+        <WinterMap s={s} tall filter={mapFilter} weatherMap={weatherMap} weatherConfig={weatherConfig} onSelectSite={(x) => setSelectedSiteId(x.id)} />
         {selectedSite && (
           <div className="op-item">
             <div className="between">
               <b>{selectedSite.name}</b>
               <div className="row">
                 <StatusBadge label={statusName(selectedSite.kind)} tone={selectedSite.kind} />
-                <button type="button" className="ghost sm" onClick={() => setSelectedSite(null)}>{t("Dismiss", "बंद करें")}</button>
+                <button type="button" className="ghost sm" onClick={() => setSelectedSiteId(null)}>{t("Dismiss", "बंद करें")}</button>
               </div>
             </div>
-            <small>{selectedSite.ward} · {selectedSite.lat.toFixed(4)}, {selectedSite.lng.toFixed(4)}{selectedSite.address ? ` · ${selectedSite.address}` : ""}</small>
+            <small>{selectedSite.ward} · {Number.isFinite(selectedSite.lat) && Number.isFinite(selectedSite.lng) ? `${selectedSite.lat.toFixed(4)}, ${selectedSite.lng.toFixed(4)}` : t("Coordinates unavailable", "निर्देशांक अनुपलब्ध")}{selectedSite.address ? ` · ${selectedSite.address}` : ""}</small>
           </div>
         )}
       </article>
@@ -147,7 +196,7 @@ export function RouteView({
             mine.length > 0 ? (
               <div className="stack-sm">
                 {mine.map((c) => (
-                  <ActiveRunCard key={c.id} s={s} claim={c} user={user} busy={busy} submit={submit} onReturn={setReturnTarget} t={t} />
+                  <ActiveRunCard key={c.id} s={s} claim={c} user={user} busy={busy} submit={submit} onReturn={setReturnTarget} weatherMap={weatherMap} weatherConfig={weatherConfig} t={t} />
                 ))}
               </div>
             ) : (
@@ -156,8 +205,8 @@ export function RouteView({
           ) : historyClaims.length > 0 ? (
             <div className="stack-sm">
               {historyClaims.map((c) => {
-                const l = s.lots.find((x) => x.id === c.lot);
-                const n = s.needs.find((x) => x.id === c.need);
+                const l = lots.find((x) => x.id === c.lot);
+                const n = needs.find((x) => x.id === c.need);
                 return (
                   <section className="op-item" key={c.id}>
                     <div className="between">

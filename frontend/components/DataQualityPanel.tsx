@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { type PrincipalRole, type State, active, isActiveLot } from "../../packages/shared";
+import { type PrincipalRole, type State, active, isActiveLot, isActiveSite } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
 import { useI18n } from "../i18n/context";
 import { StatusBadge } from "./Shared";
@@ -37,8 +37,21 @@ export function DataQualityPanel({
 
   const issues = useMemo<QualityIssue[]>(() => {
     const out: QualityIssue[] = [];
-    for (const st of s.sites) {
-      if (!Number.isFinite(st.lat) || !Number.isFinite(st.lng)) {
+    const sites = Array.isArray(s.sites) ? s.sites : [];
+    const lots = Array.isArray(s.lots) ? s.lots : [];
+    const claims = Array.isArray(s.claims) ? s.claims : [];
+    for (const st of sites) {
+      if (!isActiveSite(st)) continue;
+      const validCoords =
+        typeof st.lat === "number" &&
+        typeof st.lng === "number" &&
+        Number.isFinite(st.lat) &&
+        Number.isFinite(st.lng) &&
+        st.lat >= -90 &&
+        st.lat <= 90 &&
+        st.lng >= -180 &&
+        st.lng <= 180;
+      if (!validCoords) {
         out.push({
           id: `coords-${st.id}`,
           entity: st.name,
@@ -83,7 +96,7 @@ export function DataQualityPanel({
       }
     }
 
-    const washCount = s.lots.filter(
+    const washCount = lots.filter(
       (l) => isActiveLot(l) && l.condition === "Needs wash",
     ).length;
     if (washCount > 0) {
@@ -100,7 +113,7 @@ export function DataQualityPanel({
       });
     }
 
-    const surplusClaims = s.claims.filter((c) => active(c) && c.surplus > 0);
+    const surplusClaims = claims.filter((c) => active(c) && c.surplus > 0);
     if (surplusClaims.length > 0) {
       out.push({
         id: "claims-surplus",
@@ -161,6 +174,11 @@ export function DataQualityPanel({
               <small>{item.problem}</small>
             </div>
           ))}
+          {issues.length > 8 && (
+            <small className="mt-4">
+              {hi ? `${issues.length} में से 8 दिखाए जा रहे हैं` : `Showing 8 of ${issues.length}`}
+            </small>
+          )}
         </div>
       )}
     </article>

@@ -292,7 +292,7 @@ export function ReliefJourney3D({ activeStage, onSelectStage, compact = false }:
         if (Array.isArray(m.material)) m.material.forEach((mt) => mats.add(mt)); else if (m.material) mats.add(m.material);
       });
       geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose());
-      renderer.dispose();
+      try { renderer.dispose(); renderer.forceContextLoss?.(); } catch { /* ignore */ }
       if (el.parentNode === host) host.removeChild(el);
     };
   }, []);
@@ -322,7 +322,7 @@ export function ReliefJourney3D({ activeStage, onSelectStage, compact = false }:
           </button>
         </div>
       </div>
-      <div aria-live="polite" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "11px 14px", borderRadius: "var(--radius-lg)", background: "var(--surface-subtle)", border: "1px solid var(--border)", borderLeft: `4px solid ${current.accent}` }}>
+      <div aria-live="off" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "11px 14px", borderRadius: "var(--radius-lg)", background: "var(--surface-subtle)", border: "1px solid var(--border)", borderLeft: `4px solid ${current.accent}` }}>
         <div style={{ flex: "1 1 260px", minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 3, flexWrap: "wrap" }}>
             <span style={{ padding: "2px 8px", borderRadius: "var(--radius-full)", background: current.accent, color: "#FFFFFF", fontSize: "var(--text-xs)", fontWeight: 700 }}>

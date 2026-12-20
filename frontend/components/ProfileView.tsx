@@ -1,8 +1,8 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { type Person, type State, userSiteIds } from "../../packages/shared";
 import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
-import { StatusBadge, siteNames, values } from "./Shared";
+import { StatusBadge, siteNames } from "./Shared";
 
 export function ProfileView({
   s,
@@ -16,10 +16,35 @@ export function ProfileView({
   submit: SubmitFn;
 }) {
   const { t, roleName, statusName } = useI18n();
-  const myProfile = s.profiles.find((x) => x.id === person.id);
-  const myUser = s.users.find((u) => u.id === person.id);
+  const myProfile = (s.profiles ?? []).find((x) => x.id === person.id);
+  const myUser = (s.users ?? []).find((u) => u.id === person.id);
   const assigned = userSiteIds(person);
   const acctStatus = person.status ?? myUser?.status ?? "active";
+  const serverDisplayName =
+    myProfile?.displayName || person.displayName || myUser?.displayName || person.id;
+  const serverPhone = myProfile?.phone ?? myUser?.phone ?? "";
+  const serverNotes = myProfile?.notes ?? "";
+  const hasPhoneField = myProfile ? "phone" in myProfile : myUser ? "phone" in myUser : false;
+  const hasNotesField = myProfile ? "notes" in myProfile : false;
+
+  const [displayName, setDisplayName] = useState(serverDisplayName);
+  const [phone, setPhone] = useState(serverPhone);
+  const [notes, setNotes] = useState(serverNotes);
+  const [formError, setFormError] = useState("");
+  const dirtyRef = useRef(false);
+  const prevPersonRef = useRef(person.id);
+
+  useEffect(() => {
+    if (prevPersonRef.current !== person.id) {
+      prevPersonRef.current = person.id;
+      dirtyRef.current = false;
+    }
+    if (!dirtyRef.current) {
+      setDisplayName(serverDisplayName);
+      setPhone(serverPhone);
+      setNotes(serverNotes);
+    }
+  }, [person.id, myProfile?.updatedAt, myUser?.updatedAt, serverDisplayName, serverPhone, serverNotes]);
 
   return (
     <div className="grid two">
@@ -63,7 +88,7 @@ export function ProfileView({
             <small>{t("Assigned sites", "निर्दिष्ट स्थल")}</small>
             <b>
               {person.role === "point_manager" || person.role === "shelter_staff"
-                ? siteNames(s.sites, assigned)
+                ? siteNames(s.sites ?? [], assigned)
                 : t("Org-wide / None", "संगठन-व्यापी / कोई नहीं")}
             </b>
           </div>
@@ -74,26 +99,34 @@ export function ProfileView({
         <h2>{t("Edit my profile", "अपनी प्रोफ़ाइल संपादित करें")}</h2>
         <form
           className="mt-12"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            const f = values(e.currentTarget);
-            submit("profile_update", {
-              displayName: String(f.displayName || "").trim(),
-              phone: String(f.phone || "").trim(),
-              notes: String(f.notes || "").trim(),
-            });
+            const trimmedName = displayName.trim();
+            if (!trimmedName) {
+              setFormError(t("Display name cannot be blank.", "प्रदर्शित नाम खाली नहीं हो सकता।"));
+              return;
+            }
+            setFormError("");
+            const trimmedPhone = phone.trim();
+            const trimmedNotes = notes.trim();
+            const payload: Record<string, unknown> = { displayName: trimmedName };
+            if (hasPhoneField || trimmedPhone) payload.phone = trimmedPhone;
+            if (hasNotesField || trimmedNotes) payload.notes = trimmedNotes;
+            const ok = await submit("profile_update", payload);
+            if (ok) dirtyRef.current = false;
           }}
         >
+          {formError && <div className="warning" role="alert">{formError}</div>}
           <label>
             {t("Display name", "प्रदर्शित नाम")}
             <input
               name="displayName"
-              defaultValue={
-                myProfile?.displayName ||
-                person.displayName ||
-                myUser?.displayName ||
-                person.id
-              }
+              value={displayName}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDisplayName(e.target.value);
+                if (formError) setFormError("");
+              }}
               maxLength={80}
               required
             />
@@ -102,7 +135,11 @@ export function ProfileView({
             {t("Phone", "फ़ोन")}
             <input
               name="phone"
-              defaultValue={myProfile?.phone || myUser?.phone || ""}
+              value={phone}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setPhone(e.target.value);
+              }}
               maxLength={40}
               placeholder={t("Optional contact number", "वैकल्पिक संपर्क नंबर")}
             />
@@ -112,7 +149,11 @@ export function ProfileView({
             <textarea
               name="notes"
               rows={3}
-              defaultValue={myProfile?.notes || ""}
+              value={notes}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setNotes(e.target.value);
+              }}
               maxLength={500}
               placeholder={t("Availability, vehicle notes, or languages", "उपलब्धता, वाहन विवरण या भाषाएँ")}
             />

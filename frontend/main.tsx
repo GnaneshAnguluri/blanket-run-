@@ -1,36 +1,11 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  Boxes,
-  Building2,
-  ChartColumn,
-  CloudSnow,
-  Compass,
-  FlaskConical,
-  House,
-  LayoutDashboard,
-  LogOut,
-  Plus,
-  Route,
-  ScrollText,
-  ShieldAlert,
-  Snowflake,
-  Truck,
-  UserCircle2,
-  Users,
-} from "lucide-react";
+import { Boxes, Building2, ChartColumn, CloudSnow, Compass, FlaskConical, House, LayoutDashboard, LogOut, Plus, Route, ScrollText, ShieldAlert, Snowflake, Truck, UserCircle2, Users } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { active, userSiteIds } from "../packages/shared";
 import { local, logout } from "./api";
 import { LanguageProvider, useI18n } from "./i18n/context";
-import {
-  APP_PATHS,
-  AUTH_PATHS,
-  resolveRoute,
-  sanitizeNextPath,
-  type AppRouteKey,
-  type AuthMode,
-} from "./routes";
+import { APP_PATHS, AUTH_PATHS, resolveRoute, sanitizeNextPath, type AppRouteKey, type AuthMode } from "./routes";
 import { AuthView } from "./components/AuthView";
 import { LandingPage } from "./components/landing/LandingPage";
 import { AuditView, SitesView, UsersView } from "./components/AdminViews";
@@ -42,6 +17,7 @@ const LabView = lazy(() =>
   import("./components/LabView").then((m) => ({ default: m.LabView })),
 );
 import { WeatherPage } from "./components/weather/WeatherPage";
+import { WeatherProvider } from "./components/weather/weatherContext";
 import { AppErrorBoundary } from "./components/ui/AppErrorBoundary";
 import { AppShell, type NavRouteDef } from "./components/ui/AppShell";
 import { useAppSession } from "./components/ui/useAppSession";
@@ -96,11 +72,11 @@ function App() {
 
   // Redirect unauthenticated visitors requesting /app/* cleanly to /login?next=...
   useEffect(() => {
-    if (route.kind === "app" && !session.auth && !local) {
+    if (route.kind === "app" && session.authStatus === "unauthenticated" && !local) {
       const next = sanitizeNextPath(loc.pathname + loc.search);
       pushPath(`/login?next=${encodeURIComponent(next)}`, true);
     }
-  }, [route.kind, session.auth, loc.pathname, loc.search, pushPath]);
+  }, [route.kind, session.authStatus, loc.pathname, loc.search, pushPath]);
 
   const go = useCallback((key: string) => {
     const def = ROUTES.find((r) => r.key === key) || ROUTES[0];
@@ -115,7 +91,7 @@ function App() {
   }, [loc.search, pushPath]);
 
   const handleAuthenticated = useCallback(() => {
-    session.setAuthError("");
+    session.setAuthError(null);
     session.setAccessBanner("");
     const next = sanitizeNextPath(new URLSearchParams(location.search).get("next"));
     pushPath(next, true);
@@ -167,28 +143,46 @@ function App() {
   }
 
   // 4. Authenticated Workspace Routes (/app and /app/*)
+  if (session.authStatus === "checking" && !local) {
+    return (
+      <main className="login">
+        <article className="access-panel" role="status" aria-live="polite" aria-busy="true">
+          <Snowflake className="access-icon" />
+          <h2>{t("Checking session...", "सत्र की जाँच हो रही है...")}</h2>
+          <p>{t("Please wait while we restore your workspace.", "कृपया प्रतीक्षा करें, आपका कार्यक्षेत्र पुनर्स्थापित हो रहा है।")}</p>
+        </article>
+      </main>
+    );
+  }
+
+  if (session.authStatus === "error" || (!session.board && session.authError)) {
+    const restricted = /restrict|suspend|revok|denied|forbid|प्रतिबंधित|निलंबित/i.test(session.authError || "");
+    return (
+      <main className="login">
+        <article className="access-panel" role="alert">
+          <ShieldAlert className="access-icon" />
+          <h1>{restricted ? t("Access restricted", "पहुँच प्रतिबंधित") : t("Unable to verify session", "सत्र सत्यापित नहीं हो सका")}</h1>
+          <p>{session.authError || t("Check your connection and try again.", "अपना कनेक्शन जाँचें और पुनः प्रयास करें।")}</p>
+          {restricted && (
+            <small>{t("If your account was suspended or revoked, contact your organization administrator.", "यदि आपका खाता निलंबित या निरस्त किया गया है, तो अपने संगठन प्रशासक से संपर्क करें।")}</small>
+          )}
+          <div className="row mt-12">
+            {!restricted && <button type="button" className="primary" onClick={session.retryAuth}>{t("Retry", "पुनः प्रयास करें")}</button>}
+            <button type="button" className={restricted ? "primary" : ""} onClick={logout}>
+              <LogOut /> {local ? t("Switch profile", "प्रोफ़ाइल बदलें") : t("Sign out", "साइन आउट")}
+            </button>
+          </div>
+        </article>
+      </main>
+    );
+  }
+
   if (!session.auth) {
     return (
       <main className="login">
         <article className="access-panel">
           <Snowflake className="access-icon" />
           <h2>{t("Redirecting to sign in...", "लॉग इन पृष्ठ पर जा रहे हैं...")}</h2>
-        </article>
-      </main>
-    );
-  }
-
-  if (!session.board && session.authError) {
-    return (
-      <main className="login">
-        <article className="access-panel">
-          <ShieldAlert className="access-icon" />
-          <h1>{t("Access restricted", "पहुँच प्रतिबंधित")}</h1>
-          <p>{session.authError}</p>
-          <small>{t("If your account was suspended or revoked, contact your organization administrator.", "यदि आपका खाता निलंबित या निरस्त किया गया है, तो अपने संगठन प्रशासक से संपर्क करें।")}</small>
-          <button type="button" className="primary mt-12" onClick={logout}>
-            <LogOut /> {local ? t("Switch profile", "प्रोफ़ाइल बदलें") : t("Sign out", "साइन आउट")}
-          </button>
         </article>
       </main>
     );
@@ -216,7 +210,7 @@ function App() {
   const isRunner = isPrivileged || p.role === "volunteer";
   const isManager = isPrivileged || p.role === "point_manager";
   const isStaff = isPrivileged || p.role === "shelter_staff";
-  const mineCount = s.claims.filter((c) => active(c) && c.user === p.id).length;
+  const mineCount = (s.claims ?? []).filter((c) => active(c) && c.user === p.id).length;
 
   const allowed: Record<AppRouteKey, boolean> = {
     overview: true, intake: isManager, route: isRunner, shelters: isStaff,
@@ -243,10 +237,11 @@ function App() {
   const isRouteAllowed = allowed[routeKey];
 
   return (
+    <WeatherProvider enabled={isManager || isStaff} boardVersion={s.version}>
     <AppShell
       routes={ROUTES} allowed={allowed} routeKey={routeKey} onNavigate={go}
       person={p} assignedSiteCount={userSiteIds(p).length} activeRunCount={mineCount}
-      hi={hi} onToggleHi={toggleLang} online={session.online} lowTempC={s.low}
+      hi={hi} onToggleHi={toggleLang} online={session.online}
     >
       <PageHeader
         title={isRouteAllowed ? pageTitles[routeKey] : t("Access restricted", "पहुँच प्रतिबंधित")}
@@ -297,24 +292,26 @@ function App() {
           </div>
         </article>
       ) : (
-        <fieldset disabled={session.busy}>
-          {routeKey === "overview" && <DashboardView s={s} person={p} user={p.id} isRunner={isRunner} isStaff={isStaff} busy={session.busy} submit={session.submit} onNavigate={go} t={t} />}
-          {routeKey === "intake" && <IntakeView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
-          {routeKey === "route" && <RouteView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
-          {routeKey === "shelters" && <SheltersView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
-          {routeKey === "distribution" && <DistributionPlanner s={s} />}
-          {routeKey === "analytics" && <AnalyticsView s={s} />}
-          {routeKey === "weather" && <WeatherPage person={p} />}
-          {routeKey === "sites" && <SitesView s={s} person={p} busy={session.busy} submit={session.submit} />}
-          {routeKey === "users" && <UsersView s={s} person={p} busy={session.busy} submit={session.submit} inviteNotice={session.inviteNotice} onClearInviteNotice={() => session.setInviteNotice(null)} />}
-          {routeKey === "audit" && <AuditView s={s} />}
-          {routeKey === "verify" && (
-            <Suspense fallback={<article><p>{t("Loading verification lab...", "सत्यापन प्रयोगशाला लोड हो रही है...")}</p></article>}>
-              <LabView />
-            </Suspense>
-          )}
-          {routeKey === "profile" && <ProfileView s={s} person={p} busy={session.busy} submit={session.submit} />}
-        </fieldset>
+        <AppErrorBoundary key={routeKey} compact onReset={() => go("overview")}>
+          <fieldset disabled={session.busy}>
+            {routeKey === "overview" && <DashboardView s={s} person={p} user={p.id} isRunner={isRunner} isStaff={isStaff} busy={session.busy} submit={session.submit} onNavigate={go} t={t} />}
+            {routeKey === "intake" && <IntakeView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
+            {routeKey === "route" && <RouteView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
+            {routeKey === "shelters" && <SheltersView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
+            {routeKey === "distribution" && <DistributionPlanner s={s} />}
+            {routeKey === "analytics" && <AnalyticsView s={s} />}
+            {routeKey === "weather" && <WeatherPage person={p} />}
+            {routeKey === "sites" && <SitesView s={s} person={p} busy={session.busy} submit={session.submit} />}
+            {routeKey === "users" && <UsersView s={s} person={p} busy={session.busy} submit={session.submit} inviteNotice={session.inviteNotice} onClearInviteNotice={() => session.setInviteNotice(null)} />}
+            {routeKey === "audit" && <AuditView s={s} />}
+            {routeKey === "verify" && (
+              <Suspense fallback={<article><p>{t("Loading verification lab...", "सत्यापन प्रयोगशाला लोड हो रही है...")}</p></article>}>
+                <LabView />
+              </Suspense>
+            )}
+            {routeKey === "profile" && <ProfileView s={s} person={p} busy={session.busy} submit={session.submit} />}
+          </fieldset>
+        </AppErrorBoundary>
       )}
 
       {session.message && (
@@ -324,6 +321,7 @@ function App() {
         </button>
       )}
     </AppShell>
+    </WeatherProvider>
   );
 }
 

@@ -1,19 +1,22 @@
-import { get, set, update } from "idb-keyval";
-import type {
-  Invitation,
-  InviteStatus,
-  MatchResult,
-  Person,
-  Role,
-  Site,
-  State,
-  UserRecord,
+import { del, get, set, update } from "idb-keyval";
+import {
+  normalizeState,
+  roles,
+  type Invitation,
+  type InviteStatus,
+  type MatchResult,
+  type Person,
+  type Role,
+  type Site,
+  type State,
+  type UserRecord,
 } from "../packages/shared";
 import type {
   OrgWeatherSummary,
   WeatherConfig,
   WeatherRefreshSummary,
 } from "../packages/weather-types";
+import { sanitizeNextPath } from "./routes";
 
 const env = import.meta.env;
 export const url = env.VITE_API_URL?.replace(/\/$/, "") || "";
@@ -55,6 +58,14 @@ let amplifyConfigured: Promise<void> | null = null;
 
 function ensureAmplifyConfigured(): Promise<void> {
   if (local) return Promise.resolve();
+  if (!env.VITE_POOL_ID || !env.VITE_CLIENT_ID) {
+    return Promise.reject(
+      makeApiError(
+        undefined,
+        "Auth is not configured (missing VITE_POOL_ID or VITE_CLIENT_ID)",
+      ),
+    );
+  }
   if (!amplifyConfigured) {
     amplifyConfigured = import("aws-amplify")
       .then(({ Amplify }) => {
@@ -83,21 +94,83 @@ function tokenPayload(jwt: string): Record<string, unknown> | undefined {
   try {
     const part = jwt.split(".")[1];
     if (!part) return undefined;
-    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = (4 - (b64.length % 4)) % 4;
+    return JSON.parse(atob(b64 + "=".repeat(pad)));
   } catch {
     return undefined;
   }
 }
 
+function isTokenValid(jwt: string, skewSeconds = 60): boolean {
+  if (!jwt) return false;
+  const exp = Number(tokenPayload(jwt)?.exp || 0);
+  return exp > Math.floor(Date.now() / 1000) + skewSeconds;
+}
+
+function normalizeAuthError(err: unknown): ApiError {
+  const e = err as { name?: string; message?: string; status?: number } | null;
+  if (e && typeof e.status === "number") return e as ApiError;
+  const name = String(e?.name || "");
+  const msg = String(e?.message || "Please sign in");
+  const isExpiredRefresh =
+    name === "InvalidParameterException" &&
+    /refresh|token|expired|session/i.test(msg);
+  if (
+    name === "NotAuthorizedException" ||
+    name === "UserNotFoundException" ||
+    name === "UserUnauthenticatedException" ||
+    isExpiredRefresh
+  ) {
+    token = "";
+    return makeApiError(401, msg || "Please sign in");
+  }
+  return makeApiError(undefined, msg);
+}
+
+export function clearTokenCache(): void {
+  token = "";
+  try {
+    delete sessionStorage.guestToken;
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 function activeGuestToken(): string {
   const saved = sessionStorage.guestToken || "";
-  const exp = Number(tokenPayload(saved)?.exp || 0);
-  if (saved && exp > Math.floor(Date.now() / 1000) + 60) return saved;
+  if (isTokenValid(saved, 60)) return saved;
   delete sessionStorage.guestToken;
   return "";
 }
 
-export const isGuest = () => !local && !!activeGuestToken();
+export const peekIsGuest = (): boolean =>
+  !local && isTokenValid(sessionStorage.guestToken || "", 60);
+
+export const isGuest = (): boolean => peekIsGuest();
+
+function withTimeout(
+  ms: number,
+  signal?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(
+    () => ctrl.abort(new DOMException("Request timed out", "TimeoutError")),
+    ms,
+  );
+  const onAbort = () => ctrl.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) ctrl.abort(signal.reason);
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
 
 async function parseJsonResponse(res: Response): Promise<Record<string, any>> {
   const text = await res.text();
@@ -131,21 +204,33 @@ export type PublicCollectionCentre = {
   hasCoordinates: boolean;
 };
 
-export async function fetchPublicCentres(): Promise<PublicCollectionCentre[]> {
-  const res = await fetch(publicBase() + "/api/public/centres", {
-    method: "GET",
-    headers: { Accept: "application/json" },
-  });
-  const data = await parseJsonResponse(res);
-  if (!res.ok) {
-    throw makeApiError(
-      res.status,
-      String(data.message || "Could not load collection centres"),
-    );
+export async function fetchPublicCentres(
+  signal?: AbortSignal,
+): Promise<PublicCollectionCentre[]> {
+  const req = withTimeout(15000, signal);
+  try {
+    const res = await fetch(publicBase() + "/api/public/centres", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: req.signal,
+    });
+    const data = await parseJsonResponse(res);
+    if (!res.ok) {
+      throw makeApiError(
+        res.status,
+        String(data.message || "Could not load collection centres"),
+      );
+    }
+    if (!Array.isArray(data.centres)) {
+      throw makeApiError(
+        undefined,
+        "Invalid response while loading collection centres",
+      );
+    }
+    return data.centres as PublicCollectionCentre[];
+  } finally {
+    req.cleanup();
   }
-  return Array.isArray(data.centres)
-    ? (data.centres as PublicCollectionCentre[])
-    : [];
 }
 
 export async function guestLogin(): Promise<void> {
@@ -252,35 +337,64 @@ export async function login(
 ): Promise<void> {
   if (local) {
     sessionStorage.user = name;
-    location.href = "/app";
+    const next = sanitizeNextPath(
+      new URLSearchParams(location.search).get("next"),
+    );
+    location.href = next;
     return;
   }
   await ensureAmplifyConfigured();
   const auth = await import("aws-amplify/auth");
   if (name) {
     delete sessionStorage.guestToken;
-    const r = await auth.signIn({ username: name, password });
-    if (
-      r.nextStep.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED"
-    ) {
-      if (!newPassword) throw new Error("Enter a permanent password too");
-      await auth.confirmSignIn({ challengeResponse: newPassword });
+    token = "";
+    try {
+      const r = await auth.signIn({ username: name, password });
+      if (
+        r.nextStep.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED"
+      ) {
+        if (!newPassword) {
+          throw makeApiError(422, "Enter a permanent password too");
+        }
+        await auth.confirmSignIn({ challengeResponse: newPassword });
+      }
+      const nextToken =
+        (await auth.fetchAuthSession()).tokens?.idToken?.toString() || "";
+      if (!isTokenValid(nextToken, 60)) {
+        token = "";
+        throw makeApiError(401, "Please sign in");
+      }
+      token = nextToken;
+    } catch (err) {
+      throw normalizeAuthError(err);
     }
-  } else {
-    const guest = activeGuestToken();
-    if (guest) {
-      token = guest;
-      return;
-    }
+    return;
   }
-  token = (await auth.fetchAuthSession()).tokens?.idToken?.toString() || "";
-  if (!token) throw new Error("Please sign in");
+  const guest = activeGuestToken();
+  if (guest) {
+    token = guest;
+    return;
+  }
+  if (isTokenValid(token, 60)) {
+    return;
+  }
+  try {
+    const nextToken =
+      (await auth.fetchAuthSession()).tokens?.idToken?.toString() || "";
+    if (!isTokenValid(nextToken, 60)) {
+      token = "";
+      throw makeApiError(401, "Session expired. Please sign in again.");
+    }
+    token = nextToken;
+  } catch (err) {
+    throw normalizeAuthError(err);
+  }
 }
 
 export async function logout(): Promise<void> {
-  const wasGuest = isGuest();
-  delete sessionStorage.guestToken;
-  token = "";
+  const wasGuest = peekIsGuest();
+  await clearBoardCache();
+  clearTokenCache();
   if (!local && !wasGuest) {
     try {
       await (await import("aws-amplify/auth")).signOut();
@@ -315,12 +429,28 @@ export async function api<T = Record<string, any>>(
   }
   if (!local) {
     await ensureAmplifyConfigured();
-    token =
-      activeGuestToken() ||
-      (
-        await (await import("aws-amplify/auth")).fetchAuthSession()
-      ).tokens?.idToken?.toString() ||
-      "";
+    const guest = activeGuestToken();
+    if (guest) {
+      token = guest;
+    } else if (!isTokenValid(token, 60)) {
+      try {
+        const nextToken =
+          (
+            await (await import("aws-amplify/auth")).fetchAuthSession()
+          ).tokens?.idToken?.toString() || "";
+        if (!isTokenValid(nextToken, 60)) {
+          token = "";
+          throw makeApiError(401, "Session expired. Please sign in again.");
+        }
+        token = nextToken;
+      } catch (err) {
+        throw normalizeAuthError(err);
+      }
+    }
+    if (!isTokenValid(token, 0)) {
+      token = "";
+      throw makeApiError(401, "Please sign in");
+    }
   }
   const res = await fetch(url + path, {
     method: body ? "POST" : "GET",
@@ -337,6 +467,9 @@ export async function api<T = Record<string, any>>(
   });
   const data = await parseJsonResponse(res);
   if (!res.ok) {
+    if (res.status === 401 && !local) {
+      clearTokenCache();
+    }
     throw makeApiError(res.status, data.message || "Refresh and retry");
   }
   return data as T;
@@ -364,30 +497,310 @@ export const updateWeatherConfig = (patch: Partial<WeatherConfig>) =>
     patch as Record<string, unknown>,
   );
 
-function tokenSub(jwt: string): string {
-  return String(tokenPayload(jwt)?.sub || "anon");
+export const CACHE_SCHEMA_VERSION = 1;
+
+export type CachedBoardEnvelope = {
+  schemaVersion: typeof CACHE_SCHEMA_VERSION;
+  savedAt: number;
+  userId: string;
+  scope: string;
+  board: Board;
+};
+
+const VALID_ROLES = new Set<string>([...roles, "system"]);
+const STATE_ARRAY_KEYS = [
+  "sites",
+  "lots",
+  "needs",
+  "claims",
+  "profiles",
+  "users",
+  "invitations",
+  "photos",
+  "events",
+] as const;
+
+export function normalizeBoard(raw: unknown): Board | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as { person?: unknown; state?: unknown };
+  if (!obj.person || typeof obj.person !== "object" || Array.isArray(obj.person)) {
+    return null;
+  }
+  if (!obj.state || typeof obj.state !== "object" || Array.isArray(obj.state)) {
+    return null;
+  }
+  const p = obj.person as Partial<Person>;
+  if (typeof p.id !== "string" || !p.id.trim()) return null;
+  if (typeof p.role !== "string" || !VALID_ROLES.has(p.role)) return null;
+  if (typeof p.scope !== "string" || !p.scope.trim()) return null;
+  const st = obj.state as Partial<State>;
+  for (const k of STATE_ARRAY_KEYS) {
+    const val = (st as Record<string, unknown>)[k];
+    if (val !== undefined && !Array.isArray(val)) return null;
+  }
+  const scope =
+    typeof st.scope === "string" && st.scope.trim()
+      ? st.scope.trim()
+      : p.scope.trim();
+  if (scope !== p.scope) return null;
+  const state = normalizeState({ ...st, scope });
+  if (!Number.isFinite(state.version) || state.version < 0) return null;
+  return {
+    person: p as Person,
+    state,
+  };
 }
 
-export const cache = () => url + ":" + (local ? username : tokenSub(token));
+type CacheIdentity = { userId: string; scope: string; baseKey: string };
+
+function tokenSubStrict(jwt: string): string | null {
+  const sub = tokenPayload(jwt)?.sub;
+  return typeof sub === "string" && sub.trim() ? sub.trim() : null;
+}
+
+function tokenScopeStrict(jwt: string): string | null {
+  const payload = tokenPayload(jwt);
+  if (!payload) return null;
+  const org = payload["custom:orgId"];
+  const city = payload["custom:cityCode"];
+  if (
+    typeof org === "string" &&
+    org.trim() &&
+    typeof city === "string" &&
+    city.trim()
+  ) {
+    return `${org.trim()}#${city.trim()}`;
+  }
+  return null;
+}
+
+function currentCacheIdentity(): CacheIdentity | null {
+  if (local) {
+    const userId = String(username || "").trim();
+    if (!userId) return null;
+    const scope = "demo";
+    return { userId, scope, baseKey: `${url}|${scope}|${userId}` };
+  }
+  const activeJwt = isTokenValid(token, 0) ? token : activeGuestToken();
+  if (!activeJwt) return null;
+  const userId = tokenSubStrict(activeJwt);
+  const scope = tokenScopeStrict(activeJwt);
+  if (!userId || !scope) return null;
+  return { userId, scope, baseKey: `${url}|${scope}|${userId}` };
+}
+
+function boardCacheKey(id: CacheIdentity): string {
+  return `${id.baseKey}|board:v${CACHE_SCHEMA_VERSION}`;
+}
+
+function queueCacheKey(id: CacheIdentity): string {
+  return `${id.baseKey}|out`;
+}
+
+function legacyBoardKey(id: CacheIdentity): string {
+  return `${url}:${id.userId}`;
+}
+
+function legacyQueueKey(id: CacheIdentity): string {
+  return `${url}:${id.userId}out`;
+}
+
+function isValidQueueEntry(x: unknown): x is QueueEntry {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  const e = x as { key?: unknown; body?: unknown };
+  if (typeof e.key !== "string" || !e.key.trim()) return false;
+  if (!e.body || typeof e.body !== "object" || Array.isArray(e.body)) {
+    return false;
+  }
+  const b = e.body as { op?: unknown; version?: unknown };
+  return (
+    typeof b.op === "string" &&
+    b.op.length > 0 &&
+    typeof b.version === "number" &&
+    Number.isFinite(b.version)
+  );
+}
+
+function isEnvelope(raw: unknown): raw is CachedBoardEnvelope {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  return "schemaVersion" in obj && "board" in obj;
+}
+
+export const cache = () => currentCacheIdentity()?.baseKey || "";
 export type QueueEntry = { body: Action; key: string };
 
-export const queue = (): Promise<QueueEntry[]> =>
-  get(cache() + "out").then((x) => x || []);
-export const enqueue = (x: QueueEntry) =>
-  update(cache() + "out", (a) => [...(a || []), x]);
-export const remove = (key: string) =>
-  update(cache() + "out", (a) =>
-    (a || []).filter((x: QueueEntry) => x.key !== key),
-  );
-export const save = (b: Board) => set(cache(), b);
-export const saved = () => get<Board>(cache());
+export async function queue(): Promise<QueueEntry[]> {
+  const id = currentCacheIdentity();
+  if (!id) return [];
+  try {
+    const raw = await get<unknown>(queueCacheKey(id));
+    if (Array.isArray(raw)) {
+      return raw.filter(isValidQueueEntry);
+    }
+    if (raw === undefined) {
+      const legacy = await get<unknown>(legacyQueueKey(id));
+      if (Array.isArray(legacy)) {
+        const valid = legacy.filter(isValidQueueEntry);
+        if (valid.length > 0) {
+          await set(queueCacheKey(id), valid);
+        }
+        await del(legacyQueueKey(id));
+        return valid;
+      }
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export async function enqueue(x: QueueEntry): Promise<void> {
+  const id = currentCacheIdentity();
+  if (!id || !isValidQueueEntry(x)) return;
+  try {
+    await update(queueCacheKey(id), (a) => {
+      const list = Array.isArray(a) ? a.filter(isValidQueueEntry) : [];
+      return [...list, x];
+    });
+  } catch {
+    // Non-fatal IndexedDB failure.
+  }
+}
+
+export async function remove(key: string): Promise<void> {
+  const id = currentCacheIdentity();
+  if (!id) return;
+  try {
+    await update(queueCacheKey(id), (a) => {
+      const list = Array.isArray(a) ? a.filter(isValidQueueEntry) : [];
+      return list.filter((x) => x.key !== key);
+    });
+  } catch {
+    // Non-fatal IndexedDB failure.
+  }
+}
+
+export async function save(b: Board): Promise<void> {
+  const id = currentCacheIdentity();
+  if (!id) return;
+  const normalized = normalizeBoard(b);
+  if (!normalized || normalized.person.scope !== id.scope) return;
+  const key = boardCacheKey(id);
+  try {
+    const existing = await get<unknown>(key);
+    if (isEnvelope(existing) && existing.schemaVersion === CACHE_SCHEMA_VERSION) {
+      if (existing.userId === id.userId && existing.scope === id.scope) {
+        const prevBoard = normalizeBoard(existing.board);
+        if (prevBoard && prevBoard.state.version > normalized.state.version) {
+          return;
+        }
+      }
+    }
+    const envelope: CachedBoardEnvelope = {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      savedAt: Date.now(),
+      userId: id.userId,
+      scope: id.scope,
+      board: normalized,
+    };
+    await set(key, envelope);
+  } catch {
+    // Non-fatal (e.g. QuotaExceededError or private mode).
+  }
+}
+
+export async function savedWithMeta(): Promise<{
+  board: Board;
+  savedAt: number;
+} | null> {
+  const id = currentCacheIdentity();
+  if (!id) return null;
+  const key = boardCacheKey(id);
+  try {
+    const raw = await get<unknown>(key);
+    if (raw !== undefined) {
+      if (isEnvelope(raw)) {
+        if (
+          raw.schemaVersion !== CACHE_SCHEMA_VERSION ||
+          raw.userId !== id.userId ||
+          raw.scope !== id.scope ||
+          typeof raw.savedAt !== "number" ||
+          !Number.isFinite(raw.savedAt)
+        ) {
+          await del(key);
+          return null;
+        }
+        const board = normalizeBoard(raw.board);
+        if (!board || board.person.scope !== id.scope) {
+          await del(key);
+          return null;
+        }
+        return { board, savedAt: raw.savedAt };
+      }
+      const migrated = normalizeBoard(raw);
+      if (!migrated || migrated.person.scope !== id.scope) {
+        await del(key);
+        return null;
+      }
+      const savedAt = Date.now();
+      await set(key, {
+        schemaVersion: CACHE_SCHEMA_VERSION,
+        savedAt,
+        userId: id.userId,
+        scope: id.scope,
+        board: migrated,
+      } satisfies CachedBoardEnvelope);
+      return { board: migrated, savedAt };
+    }
+
+    const legacyKey = legacyBoardKey(id);
+    const legacy = await get<unknown>(legacyKey);
+    if (legacy === undefined) return null;
+    const migrated = normalizeBoard(legacy);
+    if (!migrated || migrated.person.scope !== id.scope) {
+      await del(legacyKey);
+      return null;
+    }
+    const savedAt = Date.now();
+    await set(key, {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      savedAt,
+      userId: id.userId,
+      scope: id.scope,
+      board: migrated,
+    } satisfies CachedBoardEnvelope);
+    await del(legacyKey);
+    return { board: migrated, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function saved(): Promise<Board | null> {
+  const res = await savedWithMeta();
+  return res ? res.board : null;
+}
+
+export async function clearBoardCache(): Promise<void> {
+  const id = currentCacheIdentity();
+  if (!id) return;
+  try {
+    await del(boardCacheKey(id));
+    await del(legacyBoardKey(id));
+  } catch {
+    // Non-fatal IndexedDB failure.
+  }
+}
+
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export async function upload(
   file: File,
   opts: { kind: "lot" | "delivery"; site?: string; claim?: string },
 ): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw makeApiError(422, "Please select an image file");
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    throw makeApiError(422, "Please select a JPEG, PNG, or WebP image");
   }
   if (file.size > 5242880) {
     throw makeApiError(422, "Image must be under 5 MB");
@@ -398,7 +811,11 @@ export async function upload(
     const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw makeApiError(422, "Could not prepare image for upload");
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   } finally {
     img.close?.();
   }
@@ -425,6 +842,7 @@ export async function upload(
     method: "PUT",
     headers: { "Content-Type": "image/jpeg" },
     body: blob,
+    signal: AbortSignal.timeout(30000),
   });
   if (!put.ok) {
     throw makeApiError(put.status, "Photo upload failed");

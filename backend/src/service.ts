@@ -115,6 +115,7 @@ export async function request(
     trustedJwt?: boolean;
     weatherMap?: Record<string, ShelterWeatherRecord>;
     weatherConfig?: WeatherConfig;
+    digestBody?: Record<string, unknown>;
   },
 ) {
   const path = stripPath(rawPath);
@@ -152,8 +153,11 @@ export async function request(
       authorize(actor, s, "read");
       return { status: 200, sites: projectSites(s, actor) };
     }
-    authorize(actor, s, "read");
-    return { status: 200, state: projectState(s, actor), person: actor };
+    if (path === "/api/dashboard") {
+      authorize(actor, s, "read");
+      return { status: 200, state: projectState(s, actor), person: actor };
+    }
+    throw new Problem("Not found", 404);
   }
 
   if (!VALID_IDEMPOTENCY_KEY.test(key)) {
@@ -167,7 +171,7 @@ export async function request(
   authorize(actor, s, cedarOp);
 
   const k = hash(actor.id + ":" + key);
-  const digest = hash(canonicalJson([path, body]));
+  const digest = hash(canonicalJson([path, options?.digestBody ?? body]));
   const replay = (r: Receipt) => {
     if (r.digest !== digest) {
       throw new Problem("Key already used for another action", 422);
@@ -333,16 +337,30 @@ export class Memory implements DB {
   }
 }
 
-export async function sweep(db: DB, scope: string) {
-  const s = normalizeState(await db.read(scope));
-  if (s.claims.some((c) => c.status === "Reserved" && c.expires <= Date.now())) {
-    await request(
-      db,
-      { id: "Scheduler", role: "system", scope },
-      "/api/action",
-      { op: "expire", version: s.version },
-      crypto.randomUUID(),
+export async function sweep(db: DB, scope: string, maxBatches = 50) {
+  let conflicts = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const s = normalizeState(await db.read(scope));
+    const now = Date.now();
+    const hasExpired = s.claims.some(
+      (c) => c.status === "Reserved" && c.expires <= now,
     );
+    if (!hasExpired) return;
+    try {
+      await request(
+        db,
+        { id: "Scheduler", role: "system", scope },
+        "/api/action",
+        { op: "expire", version: s.version, maxCount: 40 },
+        crypto.randomUUID(),
+      );
+      conflicts = 0;
+    } catch (e) {
+      if (e instanceof Problem && e.status === 409 && ++conflicts <= 5) {
+        continue;
+      }
+      throw e;
+    }
   }
 }
 

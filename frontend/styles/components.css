@@ -164,14 +164,16 @@ tbody tr.selected {
     flex-shrink: 0;
     padding-top: 2px;
   }
-  .responsive-table td[data-label="Actions"] {
+  .responsive-table td[data-label="Actions"],
+  .responsive-table td.actions-cell {
     flex-direction: column;
     align-items: stretch;
     text-align: left;
     padding-top: 6px;
     border-top: 1px dashed var(--border);
   }
-  .responsive-table td[data-label="Actions"]::before {
+  .responsive-table td[data-label="Actions"]::before,
+  .responsive-table td.actions-cell::before {
     margin-bottom: 2px;
   }
   .responsive-table .nowrap-cell {

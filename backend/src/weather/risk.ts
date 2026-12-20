@@ -1,4 +1,8 @@
-import { isWeatherRecordExpired } from "../../../packages/weather-policy.ts";
+import {
+  isWeatherRecordExpired,
+  selectUpcomingDailyPoints,
+  selectUpcomingOvernightWindows,
+} from "../../../packages/weather-policy.ts";
 import {
   DEFAULT_WEATHER_CONFIG,
   type ColdRiskAssessment,
@@ -102,8 +106,10 @@ export function assessShelterColdRisk(
     return buildUnknown("stale", "Forecast expired beyond 24h; refresh required.", now);
   }
 
-  const firstTwoNights = forecast.overnightNights.slice(0, 2);
-  const firstTwoDays = forecast.daily.slice(0, 2);
+  const upcomingNights = selectUpcomingOvernightWindows(forecast, now);
+  const upcomingDays = selectUpcomingDailyPoints(forecast, now);
+  const firstTwoNights = upcomingNights.slice(0, 2);
+  const firstTwoDays = upcomingDays.slice(0, 2);
   const overnightMinTemp = minDefined(firstTwoNights.map((n) => n.minTempC));
   const dailyMinTemp = minDefined(firstTwoDays.map((d) => d.tempMinC));
   const effectiveMinC = overnightMinTemp ?? dailyMinTemp;
@@ -156,13 +162,13 @@ export function assessShelterColdRisk(
     );
   }
 
-  const overnightNight0 = forecast.overnightNights[0]?.minTempC ?? null;
-  const overnightLater = minDefined(forecast.overnightNights.slice(2, 5).map((n) => n.minTempC));
+  const overnightNight0 = upcomingNights[0]?.minTempC ?? null;
+  const overnightLater = minDefined(upcomingNights.slice(2, 5).map((n) => n.minTempC));
   const useOvernightTrend = overnightNight0 !== null && overnightLater !== null;
-  const trendStart = useOvernightTrend ? overnightNight0 : (forecast.daily[0]?.tempMinC ?? null);
+  const trendStart = useOvernightTrend ? overnightNight0 : (upcomingDays[0]?.tempMinC ?? null);
   const trendLater = useOvernightTrend
     ? overnightLater
-    : minDefined(forecast.daily.slice(2, 5).map((d) => d.tempMinC));
+    : minDefined(upcomingDays.slice(2, 5).map((d) => d.tempMinC));
   if (trendStart !== null && trendLater !== null) {
     const trendDelta = trendLater - trendStart;
     if (trendDelta <= -2) {
@@ -195,7 +201,7 @@ export function assessShelterColdRisk(
 
   score = Math.max(0, Math.min(100, Math.round(score)));
   const level: ColdRiskLevel =
-    score >= 65 || (effectiveMinC <= criticalMinC && coldExposureHours >= 3)
+    score >= 65 || effectiveMinC <= criticalMinC
       ? "Critical"
       : score >= 42 || effectiveMinC <= highMinC
         ? "High"

@@ -8,10 +8,12 @@ import { CoordinatorWeatherView } from "./CoordinatorWeatherView";
 import { ShelterWeatherPanel } from "./ShelterWeatherPanel";
 import { AttributionFooter, FreshnessBadge, RiskBadge, fmtTemp } from "./WeatherBadge";
 import { NO_FORECAST_MESSAGE } from "../ui/labels";
+import { useWeatherContext } from "./weatherContext";
 import "./weather.css";
 
 export function WeatherPage({ person }: { person: Person }) {
   const { t } = useI18n();
+  const { notifyUpdated } = useWeatherContext();
   const [summary, setSummary] = useState<OrgWeatherSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -37,7 +39,10 @@ export function WeatherPage({ person }: { person: Person }) {
     setError("");
     try {
       const res = await fetchWeather();
-      if (mountedRef.current && id === reqIdRef.current) setSummary(res.summary);
+      if (mountedRef.current && id === reqIdRef.current) {
+        setSummary(res.summary);
+        notifyUpdated(res.summary);
+      }
     } catch (e: any) {
       if (mountedRef.current && id === reqIdRef.current) {
         setError(e?.message || "Could not load weather intelligence.");
@@ -45,28 +50,32 @@ export function WeatherPage({ person }: { person: Person }) {
     } finally {
       if (mountedRef.current && id === reqIdRef.current) setLoading(false);
     }
-  }, []);
+  }, [notifyUpdated]);
 
   useEffect(() => { void load(); }, [load]);
 
   const handleRefresh = useCallback(async () => {
     if (!isAdmin || refreshing) return;
+    const id = ++reqIdRef.current;
     setRefreshing(true);
     setError("");
     try {
       const res = await refreshWeather(true);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || id !== reqIdRef.current) return;
       setRefreshResult(res.refresh);
       const next = await fetchWeather();
-      if (mountedRef.current) setSummary(next.summary);
+      if (mountedRef.current && id === reqIdRef.current) {
+        setSummary(next.summary);
+        notifyUpdated(next.summary);
+      }
     } catch (e: any) {
-      if (mountedRef.current) {
+      if (mountedRef.current && id === reqIdRef.current) {
         setError(e?.message || "Could not refresh weather forecasts.");
       }
     } finally {
-      if (mountedRef.current) setRefreshing(false);
+      if (mountedRef.current && id === reqIdRef.current) setRefreshing(false);
     }
-  }, [isAdmin, refreshing]);
+  }, [isAdmin, refreshing, notifyUpdated]);
 
   const handleConfigSaved = useCallback(async (cfg: WeatherConfig) => {
     setSummary((prev) => (prev ? { ...prev, config: cfg } : prev));

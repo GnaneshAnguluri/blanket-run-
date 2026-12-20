@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   type Lot,
   type State,
@@ -24,10 +24,11 @@ export function LotEditModal({
   onClose: () => void;
 }) {
   const { t, sizeName, statusName } = useI18n();
+  const [reasonError, setReasonError] = useState("");
   const st = stock(s, lot);
-  const conditionOpts = (st.incoming > 0 ? ["New", "Good"] : conditions).map(
-    (c) => ({ value: c, label: statusName(c) }),
-  );
+  const baseConditions: string[] = st.incoming > 0 ? ["New", "Good"] : [...conditions];
+  if (!baseConditions.includes(lot.condition)) baseConditions.unshift(lot.condition);
+  const conditionOpts = baseConditions.map((c) => ({ value: c, label: statusName(c) }));
   const sizeOpts = sizes.map((z) => ({ value: z, label: sizeName(z) }));
 
   return (
@@ -37,7 +38,13 @@ export function LotEditModal({
           e.preventDefault();
           const f = values(e.currentTarget);
           const reason = String(f.reason || "").trim();
-          if (!reason) return;
+          if (!reason) {
+            setReasonError(
+              t("Please enter a correction reason.", "कृपया सुधार का कारण दर्ज करें।"),
+            );
+            return;
+          }
+          setReasonError("");
           const ok = await submit("lot_update", {
             lot: lot.id,
             qty: Number(f.qty),
@@ -96,9 +103,11 @@ export function LotEditModal({
             name="reason"
             rows={2}
             maxLength={300}
+            onChange={() => { if (reasonError) setReasonError(""); }}
             placeholder={t("Explain why this lot is being corrected", "बताएँ कि इस लॉट में सुधार क्यों किया जा रहा है")}
             required
           />
+          {reasonError && <small className="text-danger" role="alert">{reasonError}</small>}
         </label>
         <button className="primary" disabled={busy}>
           {t("Save correction", "सुधार सहेजें")}

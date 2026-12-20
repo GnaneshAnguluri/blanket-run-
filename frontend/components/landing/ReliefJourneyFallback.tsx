@@ -148,7 +148,7 @@ export function ReliefJourneyFallback({ activeStage, onSelectStage }: ReliefJour
       <div style={{ position: "relative", borderRadius: "var(--radius-lg)", background: "var(--surface-subtle)", border: "1px solid var(--border)", overflow: "hidden" }}>
         <svg
           viewBox="0 0 920 468"
-          role="img"
+          role="group"
           aria-label={t(LANDING_COPY.journey.sceneTitle[0], LANDING_COPY.journey.sceneTitle[1])}
           style={{ width: "100%", height: "auto", display: "block" }}
         >
@@ -222,7 +222,7 @@ export function ReliefJourneyFallback({ activeStage, onSelectStage }: ReliefJour
       </div>
 
       <div
-        aria-live="polite"
+        aria-live="off"
         style={{
           display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12,
           padding: "12px 14px", borderRadius: "var(--radius-lg)", background: "var(--surface-subtle)",

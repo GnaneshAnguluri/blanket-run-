@@ -3,6 +3,7 @@ import type { State } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
 import { useI18n } from "../i18n/context";
 import { riskSeverity } from "./weather/WeatherBadge";
+import { useWeatherContext } from "./weather/weatherContext";
 import {
   ShelterPriorityCard,
   computeShelterPriorityData,
@@ -30,6 +31,7 @@ export function ShelterPriorityQueue({
   onViewWeather?: () => void;
 }) {
   const { t } = useI18n();
+  const { weatherConfig } = useWeatherContext();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PriorityFilter>("all");
   const [sortBy, setSortBy] = useState<"shortage" | "weather" | "name">("shortage");
@@ -43,9 +45,11 @@ export function ShelterPriorityQueue({
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return s.sites
+    return (s.sites ?? [])
       .filter((x) => x.kind === "shelter")
-      .map((sh) => computeShelterPriorityData(sh, s, weatherBySite.get(sh.id)))
+      .map((sh) =>
+        computeShelterPriorityData(sh, s, weatherBySite.get(sh.id), weatherConfig),
+      )
       .filter((d) => {
         const risk = d.weatherView?.risk.level ?? "Unknown";
         const fresh = d.weatherView?.weather.freshness ?? "unavailable";
@@ -75,7 +79,7 @@ export function ShelterPriorityQueue({
         }
         return b.shortage - a.shortage || a.site.name.localeCompare(b.site.name);
       });
-  }, [s, weatherBySite, filter, search, sortBy]);
+  }, [s, weatherBySite, weatherConfig, filter, search, sortBy]);
 
   return (
     <div className="stack-sm">

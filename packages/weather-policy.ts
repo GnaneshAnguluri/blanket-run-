@@ -1,5 +1,8 @@
 import {
   DEFAULT_WEATHER_CONFIG,
+  type DailyForecastPoint,
+  type NormalizedWeather,
+  type OvernightWindowSummary,
   type ShelterWeatherRecord,
   type WeatherConfig,
 } from "./weather-types.ts";
@@ -90,9 +93,58 @@ export function isWeatherRecordExpired(
   record: ShelterWeatherRecord | undefined,
   now = Date.now(),
 ): boolean {
-  if (!record || record.freshness !== "stale") return false;
+  if (!record || (record.freshness !== "fresh" && record.freshness !== "stale")) {
+    return false;
+  }
   const ageBasis = record.lastSuccessAt ?? record.forecast?.fetchedAt;
-  return typeof ageBasis === "number" && now - ageBasis > STALE_WEATHER_EXPIRY_MS;
+  return (
+    typeof ageBasis === "number" &&
+    Number.isFinite(ageBasis) &&
+    now - ageBasis > STALE_WEATHER_EXPIRY_MS
+  );
+}
+
+function localNowIso(utcOffsetSeconds: number | undefined, now: number): string {
+  const offsetMs =
+    typeof utcOffsetSeconds === "number" && Number.isFinite(utcOffsetSeconds)
+      ? utcOffsetSeconds * 1000
+      : 0;
+  return new Date(now + offsetMs).toISOString().slice(0, 16);
+}
+
+export function selectUpcomingOvernightWindows(
+  forecast: Pick<NormalizedWeather, "overnightNights" | "utcOffsetSeconds">,
+  now = Date.now(),
+): OvernightWindowSummary[] {
+  const cutoff = localNowIso(forecast.utcOffsetSeconds, now);
+  const upcoming = forecast.overnightNights.filter(
+    (n) => !n.endTime || n.endTime >= cutoff,
+  );
+  return upcoming.length > 0 ? upcoming : forecast.overnightNights;
+}
+
+export function selectUpcomingDailyPoints(
+  forecast: Pick<NormalizedWeather, "daily" | "utcOffsetSeconds">,
+  now = Date.now(),
+): DailyForecastPoint[] {
+  const today = localNowIso(forecast.utcOffsetSeconds, now).slice(0, 10);
+  const upcoming = forecast.daily.filter((d) => !d.date || d.date >= today);
+  return upcoming.length > 0 ? upcoming : forecast.daily;
+}
+
+export function weatherMapFromSummary(
+  summary?: {
+    shelters?: Array<{ siteId: string; weather?: ShelterWeatherRecord | null }>;
+  } | null,
+): Record<string, ShelterWeatherRecord> {
+  const map: Record<string, ShelterWeatherRecord> = {};
+  if (!summary?.shelters || !Array.isArray(summary.shelters)) return map;
+  for (const s of summary.shelters) {
+    if (s && typeof s.siteId === "string" && s.weather) {
+      map[s.siteId] = s.weather;
+    }
+  }
+  return map;
 }
 
 export function resolveShelterMinTemp(
@@ -112,7 +164,7 @@ export function resolveShelterMinTemp(
     (record.freshness === "fresh" || record.freshness === "stale") &&
     record.forecast
   ) {
-    const firstNights = record.forecast.overnightNights.slice(0, 2);
+    const firstNights = selectUpcomingOvernightWindows(record.forecast, now).slice(0, 2);
     const overnightTemps = firstNights
       .map((n) => n.minTempC)
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
@@ -123,7 +175,7 @@ export function resolveShelterMinTemp(
         freshness: record.freshness,
       };
     }
-    const dailyTemps = record.forecast.daily
+    const dailyTemps = selectUpcomingDailyPoints(record.forecast, now)
       .slice(0, 2)
       .map((d) => d.tempMinC)
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v));

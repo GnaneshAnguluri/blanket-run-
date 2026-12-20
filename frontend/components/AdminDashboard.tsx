@@ -35,16 +35,23 @@ export function AdminDashboard({
   onNavigate: (key: string) => void;
 }) {
   const { t, hi, formatLocaleDate } = useI18n();
-  const activeShelters = s.sites.filter((x) => x.kind === "shelter" && isActiveSite(x));
-  const activePoints = s.sites.filter((x) => x.kind === "point" && isActiveSite(x));
-  const availableStock = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const reservedStock = sum(s.lots, (l) => stock(s, l).reserved);
-  const openRequests = s.needs.filter((n) => needState(n) === "open");
-  const activeClaims = s.claims.filter(active);
+  const sites = s.sites ?? [];
+  const lots = s.lots ?? [];
+  const needs = s.needs ?? [];
+  const claims = s.claims ?? [];
+  const users = s.users ?? [];
+  const events = s.events ?? [];
+  const invitations = s.invitations ?? [];
+  const activeShelters = sites.filter((x) => x.kind === "shelter" && isActiveSite(x));
+  const activePoints = sites.filter((x) => x.kind === "point" && isActiveSite(x));
+  const availableStock = sum(lots, (l) => (clean(l) ? stock(s, l).left : 0));
+  const reservedStock = sum(lots, (l) => stock(s, l).reserved);
+  const openRequests = needs.filter((n) => needState(n) === "open");
+  const activeClaims = claims.filter(active);
   const stats = weatherSummary?.stats;
-  const recentEvents = s.events.slice(0, 6);
-  const activeUsers = s.users.filter((u) => u.status === "active").length;
-  const pendingInvites = (s.invitations ?? []).filter((i) => i.status === "pending").length;
+  const recentEvents = events.slice(0, 6);
+  const activeUsers = users.filter((u) => u.status === "active").length;
+  const pendingInvites = invitations.filter((i) => i.status === "pending").length;
 
   return (
     <div className="stack">
@@ -154,7 +161,7 @@ export function AdminDashboard({
             </div>
             <div>
               <small>{t("Audit records", "ऑडिट रिकॉर्ड")}</small>
-              <b className="tabular">{s.events.length}</b>
+              <b className="tabular">{events.length}</b>
             </div>
           </div>
           <div className="row mt-4">

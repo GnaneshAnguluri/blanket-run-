@@ -40,10 +40,12 @@ export function listPublicCollectionCentres(
         typeof s.contact === "string" && s.contact.trim()
           ? s.contact.trim()
           : undefined;
+      const name = typeof s.name === "string" ? s.name.trim() : "";
+      const ward = typeof s.ward === "string" ? s.ward.trim() : "";
       return {
         id: s.id,
-        name: s.name,
-        ward: s.ward,
+        name,
+        ward,
         ...(address ? { address } : {}),
         ...(contact ? { contact } : {}),
         status: "active" as const,

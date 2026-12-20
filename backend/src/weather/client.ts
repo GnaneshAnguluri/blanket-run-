@@ -125,7 +125,9 @@ export class OpenMeteoClient {
     lat: number,
     lng: number,
     config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
+    options?: { force?: boolean },
   ): Promise<FetchForecastResult> {
+    const force = options?.force === true;
     let coords: Coordinates;
     try {
       coords = validateCoordinates(lat, lng);
@@ -150,7 +152,7 @@ export class OpenMeteoClient {
     );
     const ttlMs = this.cacheTtlMs ?? Math.max(0, config.refreshIntervalMinutes * 60_000);
     const now = this.nowImpl();
-    const cached = this.cache.get(grid.gridKey);
+    const cached = force ? undefined : this.cache.get(grid.gridKey);
     if (cached && cached.expiresAt > now) {
       this.cache.delete(grid.gridKey);
       this.cache.set(grid.gridKey, cached);
@@ -158,9 +160,9 @@ export class OpenMeteoClient {
       this.logger?.({ event: "weather_cache_hit", gridKey: grid.gridKey, status: 200, latencyMs: 0 });
       return { weather: { ...cached.weather, requestedLocation: coords }, cacheHit: true, dedupHit: false, latencyMs: 0 };
     }
-    if (cached) this.cache.delete(grid.gridKey);
+    if (!force && cached) this.cache.delete(grid.gridKey);
 
-    const existing = this.inflight.get(grid.gridKey);
+    const existing = force ? undefined : this.inflight.get(grid.gridKey);
     if (existing) {
       this.metrics.dedupSaved += 1;
       const waitStart = this.nowImpl();
@@ -175,11 +177,13 @@ export class OpenMeteoClient {
       try {
         return await this.executeFetch(grid.lat, grid.lng, coords, grid.gridKey, config, ttlMs);
       } finally {
-        this.inflight.delete(grid.gridKey);
+        if (!force && this.inflight.get(grid.gridKey) === promise) {
+          this.inflight.delete(grid.gridKey);
+        }
       }
     };
     const promise = run();
-    this.inflight.set(grid.gridKey, promise);
+    if (!force) this.inflight.set(grid.gridKey, promise);
     const weather = await promise;
     return { weather, cacheHit: false, dedupHit: false, latencyMs: Math.max(0, this.nowImpl() - start) };
   }
@@ -211,7 +215,7 @@ export class OpenMeteoClient {
           throw new WeatherError("invalid_response", "Open-Meteo response exceeds size limit", false, res.status);
         }
         const text = await res.text();
-        if (text.length > MAX_RESPONSE_BYTES) {
+        if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
           throw new WeatherError("invalid_response", "Open-Meteo response exceeds size limit", false, res.status);
         }
         let raw: unknown;

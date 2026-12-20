@@ -1,3 +1,4 @@
+import { selectUpcomingOvernightWindows } from "../../../packages/weather-policy.ts";
 import type {
   Coordinates,
   CurrentConditions,
@@ -147,11 +148,17 @@ export function analyzeOvernightWindows(
 
 function pickColdestOvernight(
   nights: OvernightWindowSummary[],
+  now: number,
+  utcOffsetSeconds: number,
 ): OvernightWindowSummary | null {
   const withTemp = (list: OvernightWindowSummary[]) =>
     list.filter((n) => n.sampleCount > 0 && n.minTempC !== null);
-  const firstTwo = withTemp(nights.slice(0, 2));
-  const pool = firstTwo.length > 0 ? firstTwo : withTemp(nights);
+  const upcoming = selectUpcomingOvernightWindows(
+    { overnightNights: nights, utcOffsetSeconds },
+    now,
+  );
+  const firstTwo = withTemp(upcoming.slice(0, 2));
+  const pool = firstTwo.length > 0 ? firstTwo : withTemp(upcoming);
   if (pool.length === 0) return null;
 
   let coldest = pool[0];
@@ -208,7 +215,11 @@ export function normalizeOpenMeteo(
     validated.daily.time,
     config,
   );
-  const coldestOvernight = pickColdestOvernight(overnightNights);
+  const coldestOvernight = pickColdestOvernight(
+    overnightNights,
+    now,
+    validated.utc_offset_seconds,
+  );
 
   return {
     requestedLocation: { lat: requested.lat, lng: requested.lng },

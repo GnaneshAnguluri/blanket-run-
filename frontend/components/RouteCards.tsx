@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowUpRight, TriangleAlert } from "lucide-react";
 import {
   type Claim,
@@ -9,10 +9,15 @@ import {
   site,
   stock,
 } from "../../packages/shared";
+import type {
+  ShelterWeatherRecord,
+  WeatherConfig,
+} from "../../packages/weather-types";
 import { local } from "../api";
 import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { PhotoButton, Select, StatusBadge, values } from "./Shared";
+import { useWeatherContext } from "./weather/weatherContext";
 
 export function ActiveRunCard({
   s,
@@ -21,6 +26,8 @@ export function ActiveRunCard({
   busy,
   submit,
   onReturn,
+  weatherMap: weatherMapProp,
+  weatherConfig: weatherConfigProp,
   t: _t,
 }: {
   s: State;
@@ -29,19 +36,35 @@ export function ActiveRunCard({
   busy: boolean;
   submit: SubmitFn;
   onReturn: (c: Claim) => void;
+  weatherMap?: Record<string, ShelterWeatherRecord>;
+  weatherConfig?: WeatherConfig;
   t: (a: string, b: string) => string;
 }) {
   const { t, hi, itemName, statusName } = useI18n();
-  const l = s.lots.find((x) => x.id === c.lot);
-  const n = s.needs.find((x) => x.id === c.need);
+  const wx = useWeatherContext();
+  const weatherMap = weatherMapProp ?? wx.weatherMap;
+  const weatherConfig = weatherConfigProp ?? wx.weatherConfig;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (c.status !== "Reserved") return;
+    const id = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, [c.status]);
+  const l = (s.lots ?? []).find((x) => x.id === c.lot);
+  const n = (s.needs ?? []).find((x) => x.id === c.need);
   if (!l || !n) return null;
   const dest = site(s, n.site);
   const origin = site(s, l.site);
   const locationName = (id: string) => site(s, id)?.name || id;
   const act = (op: string) => submit(op, { claim: c.id });
   const target = c.status === "Reserved" ? origin : dest;
-  const redirectOptions = c.surplus ? matches(s, user, c) : [];
-  const minsLeft = Math.max(0, Math.ceil((c.expires - Date.now()) / 60000));
+  const hasTargetCoords =
+    !!target && Number.isFinite(target.lat) && Number.isFinite(target.lng);
+  const redirectOptions = c.surplus
+    ? matches(s, user, c, weatherMap, weatherConfig)
+    : [];
+  const minsLeft = Math.max(0, Math.ceil((c.expires - now) / 60000));
+  const reservationExpired = c.status === "Reserved" && minsLeft <= 0;
   const shortReasons = [
     { value: "Missing", label: t("Missing", "गायब") },
     { value: "Damp", label: t("Damp", "गीला") },
@@ -83,10 +106,12 @@ export function ActiveRunCard({
                 type="button"
                 className="sm"
                 disabled={busy}
+                title={m.weatherExplanation}
                 onClick={() => submit("reroute", { claim: c.id, need: m.n.id })}
               >
                 {m.qty === c.qty ? t("Redirect", "मोड़ें") : t("Split", "बाँटें")} {m.qty} -&gt;{" "}
-                {locationName(m.n.site)} ({m.km.toFixed(1)} {t("km", "किमी")})
+                {locationName(m.n.site)} ({Number.isFinite(m.km) ? `${m.km.toFixed(1)} ${t("km straight-line", "किमी सीधी दूरी")}` : t("distance unavailable", "दूरी अनुपलब्ध")})
+                {typeof m.weatherTempC === "number" ? ` · ${m.weatherTempC.toFixed(1)}°C` : ""}
               </button>
             ))}
             {!c.ack && (
@@ -99,7 +124,7 @@ export function ActiveRunCard({
         </div>
       )}
 
-      {target && (
+      {hasTargetCoords && target && (
         <a
           className="directions-link"
           target="_blank"
@@ -122,12 +147,12 @@ export function ActiveRunCard({
             <div className="pair">
               <label>
                 {t("Actual count", "वास्तविक गिनती")}
-                <input type="number" name="qty" defaultValue={c.qty} required min={1} max={c.qty} />
+                <input type="number" name="qty" defaultValue={c.qty} required min={1} max={c.qty} disabled={reservationExpired} />
               </label>
               <Select name="reason" label={t("If short", "कम होने पर कारण")} options={shortReasons} />
             </div>
-            <button className="primary" disabled={busy}>
-              {t("Confirm pickup", "संग्रह की पुष्टि")}
+            <button className="primary" disabled={busy || reservationExpired}>
+              {reservationExpired ? t("Reservation expired", "आरक्षण समाप्त") : t("Confirm pickup", "संग्रह की पुष्टि")}
             </button>
           </form>
         ) : c.status === "Collected" ? (
@@ -160,7 +185,7 @@ export function ActiveRunCard({
 
       <div className="row mt-4">
         {c.status === "Reserved" && !c.extended && (
-          <button type="button" className="sm" disabled={busy} onClick={() => act("extend")}>
+          <button type="button" className="sm" disabled={busy || reservationExpired} onClick={() => act("extend")}>
             {t("+30 min", "+30 मिनट")}
           </button>
         )}
@@ -190,6 +215,13 @@ export function MatchedLotCard({
   const { t, hi, itemName, sizeName, statusName } = useI18n();
   const x = stock(s, l);
   const locationName = (id: string) => site(s, id)?.name || id;
+  const [selectedNeedId, setSelectedNeedId] = useState(opts[0]?.n.id ?? "");
+  useEffect(() => {
+    if (!opts.some((m) => m.n.id === selectedNeedId)) {
+      setSelectedNeedId(opts[0]?.n.id ?? "");
+    }
+  }, [opts, selectedNeedId]);
+  const selectedMatch = opts.find((m) => m.n.id === selectedNeedId) ?? opts[0];
   return (
     <section className="op-item">
       <div className="between">
@@ -206,6 +238,9 @@ export function MatchedLotCard({
           ? `${x.reserved} आरक्षित · ${x.moving} मार्ग में · ${x.delivered} वितरित`
           : `${x.reserved} reserved · ${x.moving} moving · ${x.delivered} delivered`}
       </small>
+      {selectedMatch?.weatherExplanation && (
+        <small>{selectedMatch.weatherExplanation}</small>
+      )}
       {l.photo && (
         <div className="row">
           <PhotoButton photoKey={l.photo} title={`${t("Lot", "लॉट")} ${l.id}`} />
@@ -216,14 +251,19 @@ export function MatchedLotCard({
           className="inline"
           onSubmit={(e) => {
             e.preventDefault();
-            const f = values(e.currentTarget);
-            submit("claim", { lot: l.id, need: String(f.need || "") }, e.currentTarget);
+            submit("claim", { lot: l.id, need: selectedNeedId }, e.currentTarget);
           }}
         >
-          <select aria-label={t("Destination", "गंतव्य")} name="need">
+          <select
+            aria-label={t("Destination", "गंतव्य")}
+            name="need"
+            value={selectedNeedId}
+            onChange={(e) => setSelectedNeedId(e.target.value)}
+          >
             {opts.map((m) => (
               <option value={m.n.id} key={m.n.id}>
-                {locationName(m.n.site)} ({m.km.toFixed(1)} {t("km", "किमी")})
+                {locationName(m.n.site)} ({Number.isFinite(m.km) ? `${m.km.toFixed(1)} ${t("km straight-line", "किमी सीधी दूरी")}` : t("distance unavailable", "दूरी अनुपलब्ध")})
+                {typeof m.weatherTempC === "number" ? ` · ${m.weatherTempC.toFixed(1)}°C` : ""}
               </option>
             ))}
           </select>
