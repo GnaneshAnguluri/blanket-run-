@@ -1,5 +1,5 @@
 import React from "react";
-import { Lightbulb, MapPin, CloudSnow, ArrowRight } from "lucide-react";
+import { MapPin, CloudSnow, ArrowRight } from "lucide-react";
 import {
   type Need,
   type Site,
@@ -27,7 +27,6 @@ export type ShelterPriorityData = {
   topNeedPriority: "Critical" | "High" | "Normal" | "None";
   openNeeds: Need[];
   activeRunCount: number;
-  recommendedAction: string;
 };
 
 export function computeShelterPriorityData(
@@ -64,27 +63,6 @@ export function computeShelterPriorityData(
         ? "Normal"
         : "None";
 
-  const riskLevel = weatherView?.risk.level ?? "Unknown";
-  const freshness = weatherView?.weather.freshness ?? "unavailable";
-
-  let recommendedAction: string;
-  if (shortage > 0) {
-    recommendedAction = `Review the ${shortage}-item shortage and check nearby collection-point stock for a feasible transfer.`;
-  } else if (freshness !== "fresh") {
-    recommendedAction =
-      "Weather forecast is not fresh; verify local conditions and refresh forecast data before planning.";
-  } else if (sh.occupancy == null) {
-    recommendedAction =
-      "Shelter occupancy is not set; update occupancy so weather-driven demand can be estimated accurately.";
-  } else if (riskLevel === "Critical" || riskLevel === "High") {
-    recommendedAction =
-      "Inspect worsening cold conditions and confirm delivered stock matches current shelter needs.";
-  } else if (incoming > 0) {
-    recommendedAction = `Track ${incoming} incoming item${incoming === 1 ? "" : "s"} currently in progress to this shelter.`;
-  } else {
-    recommendedAction = "No urgent shortage recorded. Continue monitoring shelter status and forecasts.";
-  }
-
   return {
     site: sh,
     weatherView,
@@ -99,7 +77,6 @@ export function computeShelterPriorityData(
     topNeedPriority,
     openNeeds,
     activeRunCount,
-    recommendedAction,
   };
 }
 
@@ -168,7 +145,7 @@ export function ShelterPriorityCard({
         <div>
           <small>Occupancy</small>
           <b className="tabular">{occupancyLabel}</b>
-          <small>{sh.occupancy != null ? "Configured count" : "Not assumed as 0"}</small>
+          <small>{sh.occupancy != null ? "Current count" : "Update in Sites"}</small>
         </div>
         <div>
           <small>Estimated demand</small>
@@ -236,16 +213,6 @@ export function ShelterPriorityCard({
             tone={data.incoming > 0 ? "Transit" : "Normal"}
           />
         </div>
-      </div>
-
-      <div className="op-item" style={{ borderColor: "var(--primary-border)", background: "var(--primary-soft)" }}>
-        <div className="row" style={{ color: "var(--accent-text)", fontWeight: 600, fontSize: "var(--text-xs)" }}>
-          <Lightbulb aria-hidden="true" /> Recommended action
-        </div>
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--text)" }}>
-          {data.recommendedAction}
-        </p>
-        <small>Recommendation only — no inventory has been allocated.</small>
       </div>
 
       <div className="row">

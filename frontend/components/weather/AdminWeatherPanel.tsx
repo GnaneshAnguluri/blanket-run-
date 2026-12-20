@@ -169,10 +169,8 @@ export function AdminWeatherPanel({
 
       {metrics && (
         <div>
-          <span className="wx-section-label">Open-Meteo usage metrics (process-local)</span>
-          <small className="mt-4 mb-6">
-            In-memory counters for this runtime instance only; not durable org-wide totals.
-          </small>
+          <span className="wx-section-label">Open-Meteo usage metrics</span>
+          <small className="mt-4 mb-6">Current runtime session counters.</small>
           <div className="wx-kpis">
             <div className="wx-kpi"><small>Fetch count</small><strong>{metrics.fetchCount}</strong></div>
             <div className="wx-kpi wx-kpi-ok"><small>Cache hits</small><strong>{metrics.cacheHits}</strong></div>

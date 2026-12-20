@@ -43,7 +43,7 @@ export function DataQualityPanel({
         out.push({
           id: `occ-${st.id}`,
           entity: st.name,
-          problem: "Occupancy not configured (not assumed as 0)",
+          problem: "Occupancy not set",
           severity: "High",
           actionLabel: "Set occupancy",
           route: "sites",

@@ -227,7 +227,7 @@ export function SitesView({
               <label>Longitude (-180 to 180)<input name="lng" type="number" step="any" min={-180} max={180} placeholder="77.22" required /></label>
             </div>
             <label>Address (optional)<input name="address" maxLength={200} /></label>
-            <label>Occupancy for shelters (optional, 0-100000)<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder="Leave blank if unknown" /></label>
+            <label>Occupancy for shelters (optional, 0-100000)<input name="occupancy" type="number" min={0} max={100000} step={1} placeholder="Optional" /></label>
             <label>Contact (optional)<input name="contact" maxLength={120} /></label>
             <button className="primary" disabled={busy}>Save site</button>
           </form>

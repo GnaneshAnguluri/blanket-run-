@@ -94,7 +94,7 @@ export function DistributionPlanner({ s }: { s: State }) {
         );
       }
       if (sh.occupancy == null) {
-        reasons.push("Shelter occupancy is not set (not assumed as zero).");
+        reasons.push("Shelter occupancy not set.");
       }
 
       rows.push({
@@ -127,8 +127,7 @@ export function DistributionPlanner({ s }: { s: State }) {
             <span className="count-pill">{suggestions.length}</span>
           </h2>
           <small className="mt-4">
-            Advisory suggestions only — no automatic reservation, allocation, or
-            dispatch is performed.
+            Suggested transfers based on open shortages and nearby hub stock.
           </small>
         </div>
       </div>

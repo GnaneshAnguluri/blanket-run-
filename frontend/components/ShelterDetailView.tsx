@@ -166,8 +166,6 @@ export function ShelterDetailView({
               <div><small>Active runs</small><b>{data.activeRunCount}</b></div>
               <div><small>Coverage</small><b>{data.coveragePct != null ? `${data.coveragePct}%` : "—"}</b></div>
             </div>
-            <p className="mt-4" style={{ fontSize: "var(--text-sm)" }}>{data.recommendedAction}</p>
-            <small>Recommendation only — no automatic allocation or dispatch.</small>
           </article>
           <article className="stack-sm">
             <h3>Nearby collection points</h3>

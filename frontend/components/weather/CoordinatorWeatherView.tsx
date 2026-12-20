@@ -163,7 +163,7 @@ export function CoordinatorWeatherView({
                       <small>
                         {v.weather.providerStatus === "missing_coords"
                           ? "Missing coordinates — update site location"
-                          : v.weather.lastError || "No fresh forecast saved; do not treat as Normal"}
+                          : v.weather.lastError || "Awaiting fresh forecast"}
                       </small>
                     </td>
                   </tr>

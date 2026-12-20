@@ -141,7 +141,7 @@ export function ShelterWeatherPanel({
         <div className="wx-block">
           <span className="wx-section-label">Suggested blanket requirement</span>
           <small>
-            Occupancy: {rec.occupancy != null ? `${rec.occupancy} (configured)` : "Not set (not assumed as 0)"}
+            Occupancy: {rec.occupancy != null ? rec.occupancy : "Not set"}
           </small>
           <div className="wx-metrics-mini">
             {blanketStats.map(([label, val]) => (
