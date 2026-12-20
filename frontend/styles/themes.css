@@ -1,0 +1,167 @@
+/* Semantic surface, text, alert & map tokens for light + dark mode */
+
+:root {
+  --row-hover: #faf9f7;
+  --track-bg: #eceae4;
+  --skeleton-hi: #f5f3ef;
+  --border-hover: #bfc5ce;
+  --topbar-bg: rgba(255, 255, 255, 0.94);
+  --tooltip-bg: rgba(255, 255, 255, 0.96);
+  --backdrop-bg: rgba(33, 29, 26, 0.45);
+  --backdrop-soft: rgba(33, 29, 26, 0.25);
+  --focus-ring: rgba(3, 105, 161, 0.16);
+  --link: #0369a1;
+  --accent-text: #c2410c;
+  --notice-text: #14532d;
+  --warning-text: #78350f;
+  --critical-text: #7f1d1d;
+  --toast-bg: #211d1a;
+  --toast-hover: #2f2a25;
+  --toast-text: #ffffff;
+  --toast-border: #332d29;
+  --secondary-chip-text: #075985;
+  --marker-hub: #211d1a;
+  --marker-shelter: #0369a1;
+  --marker-critical: #b91c1c;
+  --marker-border: #ffffff;
+  --pre-bg: #211d1a;
+  --pre-text: #f3f1ed;
+}
+
+[data-theme="dark"] {
+  --bg: #151210;
+  --surface: #1e1a17;
+  --surface-subtle: #26211d;
+  --surface-hover: #2f2924;
+  --row-hover: #25201c;
+  --track-bg: #322c27;
+  --skeleton-hi: #3e3731;
+
+  --text: #f3efe9;
+  --text-secondary: #b5aca2;
+  --text-muted: #a1988e;
+
+  --sidebar: #110e0c;
+  --sidebar-hover: #241f1b;
+  --sidebar-active: #39261b;
+  --sidebar-text: #f3efe9;
+  --sidebar-muted: #aba298;
+  --sidebar-border: #2a241f;
+
+  --primary: #c2410c;
+  --primary-hover: #d94e14;
+  --primary-soft: rgba(234, 88, 12, 0.18);
+  --primary-border: rgba(251, 146, 60, 0.42);
+  --accent-text: #fb923c;
+
+  --secondary: #0369a1;
+  --secondary-hover: #0284c7;
+  --secondary-soft: rgba(14, 165, 233, 0.16);
+  --secondary-border: rgba(125, 211, 252, 0.36);
+  --secondary-chip-text: #7dd3fc;
+  --link: #7dd3fc;
+
+  --success: #4ade80;
+  --success-soft: rgba(22, 163, 74, 0.2);
+  --success-border: rgba(74, 222, 128, 0.36);
+  --notice-text: #bbf7d0;
+
+  --warning: #fbbf24;
+  --warning-soft: rgba(217, 119, 6, 0.2);
+  --warning-border: rgba(251, 191, 36, 0.4);
+  --warning-text: #fde68a;
+
+  --critical: #f87171;
+  --critical-soft: rgba(220, 38, 38, 0.22);
+  --critical-border: rgba(248, 113, 113, 0.42);
+  --critical-text: #fecaca;
+
+  --border: #322c27;
+  --border-strong: #473e36;
+  --border-hover: #5e5349;
+
+  --topbar-bg: rgba(30, 26, 23, 0.92);
+  --tooltip-bg: rgba(30, 26, 23, 0.96);
+  --backdrop-bg: rgba(0, 0, 0, 0.62);
+  --backdrop-soft: rgba(0, 0, 0, 0.44);
+  --focus-ring: rgba(125, 211, 252, 0.24);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-lg: 0 16px 38px rgba(0, 0, 0, 0.56);
+
+  --toast-bg: #2f2924;
+  --toast-hover: #3b332d;
+  --toast-text: #f3efe9;
+  --toast-border: #4d433b;
+
+  --marker-hub: #f3efe9;
+  --marker-shelter: #38bdf8;
+  --marker-critical: #ef4444;
+  --marker-border: #1e1a17;
+
+  --pre-bg: #110e0c;
+  --pre-text: #f3efe9;
+
+  color-scheme: dark;
+}
+
+/* Dark-mode map styling (preserves OpenStreetMap tiles) */
+[data-theme="dark"] .leaflet-tile-pane {
+  filter: brightness(0.76) invert(0.92) contrast(0.92) hue-rotate(185deg)
+    saturate(0.42);
+}
+[data-theme="dark"] .leaflet-control-zoom a {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+[data-theme="dark"] .leaflet-control-zoom a:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+[data-theme="dark"] .leaflet-control-attribution {
+  background: rgba(21, 18, 16, 0.85);
+  color: var(--text-secondary);
+}
+[data-theme="dark"] .leaflet-control-attribution a {
+  color: var(--link);
+}
+[data-theme="dark"] .marker.point {
+  color: #151210;
+}
+
+/* Readable badges & QR codes in dark mode */
+[data-theme="dark"] .chip.Collected,
+[data-theme="dark"] .chip.In,
+[data-theme="dark"] .chip.Transit,
+[data-theme="dark"] .chip.En,
+[data-theme="dark"] .chip.admin,
+[data-theme="dark"] .chip.coordinator,
+[data-theme="dark"] .chip.point,
+[data-theme="dark"] .chip.shelter,
+[data-theme="dark"] .chip.ops {
+  color: var(--secondary-chip-text);
+}
+[data-theme="dark"] .wx-risk-high {
+  color: var(--accent-text);
+}
+[data-theme="dark"] .wx-top-chip {
+  color: var(--secondary-chip-text);
+}
+[data-theme="dark"] .pin-banner svg,
+[data-theme="dark"] .labels svg {
+  border-radius: 4px;
+}
+
+@media print {
+  [data-theme="dark"] {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #faf9f6;
+    --text: #211d1a;
+    --text-secondary: #667085;
+    --border: #e5e7eb;
+    color-scheme: light;
+  }
+}

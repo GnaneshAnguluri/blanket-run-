@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { OrgWeatherSummary } from "../../../packages/weather-types";
-import { FreshnessBadge, RiskBadge, fmtDateShort, fmtTemp, fmtWind, riskSeverity } from "./WeatherBadge";
+import { FreshnessBadge, RiskBadge, fmtClock, fmtDateShort, fmtTemp, fmtWind, riskSeverity } from "./WeatherBadge";
+import { DailyTempChart } from "./DailyTempChart";
 
 type TrendRow = {
   date: string;
@@ -44,6 +45,12 @@ export function CoordinatorWeatherView({
   const totalShortage = summary.shelters.reduce((n, v) => n + v.recommendation.currentShortage, 0);
   const totalExtra = summary.shelters.reduce((n, v) => n + v.recommendation.suggestedAdditional, 0);
   const hasAnyForecast = summary.shelters.some((v) => !!v.weather.forecast);
+  const dataQualityIssues = summary.shelters.filter(
+    (v) =>
+      v.weather.freshness !== "fresh" ||
+      v.weather.providerStatus === "missing_coords",
+  );
+  const alerts = summary.alerts ?? [];
 
   const priorities = sorted.filter(
     (v) =>
@@ -77,7 +84,7 @@ export function CoordinatorWeatherView({
   return (
     <article className="wx-root">
       <div className="between">
-        <h2>Coordinator cold-risk & Blanket plan <span>{sorted.length} shelters</span></h2>
+        <h2>Coordinator cold-risk &amp; Blanket plan <span className="count-pill">{sorted.length} {sorted.length === 1 ? "shelter" : "shelters"}</span></h2>
         {isAdmin && onRefresh && (
           <button type="button" className="sm" disabled={refreshing} onClick={onRefresh}>
             {refreshing ? "Refreshing..." : "Refresh forecasts"}
@@ -99,7 +106,7 @@ export function CoordinatorWeatherView({
       )}
 
       <div className="wx-kpis">
-        <div className="wx-kpi wx-kpi-ok"><small>Org usable Blankets</small><strong>{orgUsableBlankets}</strong></div>
+        <div className="wx-kpi wx-kpi-ok"><small>Org-wide hub Blankets</small><strong>{orgUsableBlankets}</strong></div>
         <div className={`wx-kpi ${totalShortage > 0 ? "wx-kpi-crit" : ""}`}>
           <small>Current Blanket shortage</small><strong>{totalShortage}</strong>
         </div>
@@ -112,6 +119,61 @@ export function CoordinatorWeatherView({
         </div>
       </div>
 
+      {alerts.length > 0 && (
+        <div>
+          <span className="wx-section-label">Active weather alerts ({alerts.length})</span>
+          <div className="wx-cards mt-8">
+            {alerts.slice(0, 6).map((a) => (
+              <div className="wx-block" key={a.dedupKey}>
+                <div className="between">
+                  <b>{a.title}</b>
+                  <span className={`wx-badge wx-risk-${a.severity === "critical" ? "critical" : a.severity === "warning" ? "elevated" : "normal"}`}>
+                    {a.severity}
+                  </span>
+                </div>
+                <small>{a.detail}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {dataQualityIssues.length > 0 && (
+        <div>
+          <span className="wx-section-label">Forecast unavailable / data quality queue ({dataQualityIssues.length})</span>
+          <div className="wx-table-wrap mt-8">
+            <table>
+              <thead>
+                <tr>
+                  <th>Shelter</th>
+                  <th>Freshness</th>
+                  <th>Provider status</th>
+                  <th>Last success</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dataQualityIssues.map((v) => (
+                  <tr key={`dq-${v.siteId}`}>
+                    <td><b>{v.siteName}</b><small>{v.ward}</small></td>
+                    <td><FreshnessBadge freshness={v.weather.freshness} /></td>
+                    <td><small>{v.weather.providerStatus.replace(/_/g, " ")}</small></td>
+                    <td><small>{fmtClock(v.weather.lastSuccessAt)}</small></td>
+                    <td>
+                      <small>
+                        {v.weather.providerStatus === "missing_coords"
+                          ? "Missing coordinates — update site location"
+                          : v.weather.lastError || "No fresh forecast saved; do not treat as Normal"}
+                      </small>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div>
         <span className="wx-section-label">Calculated cold-risk level by shelter (sorted by severity)</span>
         {sorted.length === 0 ? (
@@ -122,12 +184,12 @@ export function CoordinatorWeatherView({
               <thead>
                 <tr>
                   <th>Shelter</th>
-                  <th>Cold risk</th>
+                  <th>Risk</th>
                   <th>Freshness</th>
-                  <th>Overnight min</th>
-                  <th>Exposure</th>
-                  <th>Blanket shortage</th>
-                  <th>Suggested extra</th>
+                  <th>Overnight</th>
+                  <th>Hrs</th>
+                  <th>Shortage</th>
+                  <th>Extra</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -146,7 +208,7 @@ export function CoordinatorWeatherView({
                         <td>{v.recommendation.currentShortage}</td>
                         <td>{v.recommendation.suggestedAdditional}</td>
                         <td>
-                          <div className="row">
+                          <div className="row" style={{ flexWrap: "nowrap" }}>
                             <button type="button" className="sm" onClick={() => onSelectSite(v.siteId)}>Inspect</button>
                             <button type="button" className="sm ghost" onClick={() => setExpandedId(open ? null : v.siteId)}>
                               {open ? "Hide" : "Why"}
@@ -198,7 +260,16 @@ export function CoordinatorWeatherView({
       <div>
         <span className="wx-section-label">Daily forecast (7-day org trend)</span>
         {dailyTrend.length === 0 ? <p>No daily forecast trend available yet.</p> : (
-          <div className="wx-table-wrap">
+          <>
+            <div className="mt-8 mb-12">
+              <DailyTempChart
+                rows={dailyTrend.map((d) => ({
+                  date: d.date,
+                  minTempC: d.minTemp,
+                }))}
+              />
+            </div>
+            <div className="wx-table-wrap">
             <table>
               <thead>
                 <tr>
@@ -222,6 +293,7 @@ export function CoordinatorWeatherView({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </article>

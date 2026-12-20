@@ -11,24 +11,19 @@ import {
   signup,
   type InvitationPreview,
 } from "../api";
-import { Chip, Select, formatDateTime, roleLabel, values } from "./Shared";
+import {
+  PasswordChecklist,
+  PasswordInput,
+  Select,
+  isStrongPassword,
+  passwordChecks,
+  values,
+} from "./Shared";
+import { InviteAuthSection } from "./InviteAuthSection";
+import { ThemeToggleButton } from "./ui/ThemeToggle";
+import { useTheme } from "./ui/useTheme";
 
 type AuthMode = "signin" | "signup" | "invite";
-
-function passwordChecks(pw: string) {
-  return {
-    length: pw.length >= 10,
-    upper: /[A-Z]/.test(pw),
-    lower: /[a-z]/.test(pw),
-    number: /[0-9]/.test(pw),
-    symbol: /[^A-Za-z0-9\s]/.test(pw),
-  };
-}
-
-function isStrongPassword(pw: string) {
-  const c = passwordChecks(pw);
-  return c.length && c.upper && c.lower && c.number && c.symbol;
-}
 
 export function AuthView({
   onAuthenticated,
@@ -58,9 +53,7 @@ export function AuthView({
     null,
   );
   const [invitePassword, setInvitePassword] = useState("");
-
-  const signupChecks = passwordChecks(signupPassword);
-  const inviteChecks = passwordChecks(invitePassword);
+  const { theme, toggleTheme } = useTheme();
 
   function switchMode(next: AuthMode) {
     if (busy) return;
@@ -121,9 +114,7 @@ export function AuthView({
         setPrefillUser(uname);
         setSignupPassword("");
         setMode("signin");
-        setNotice(
-          "Account created. Please sign in with your new username and password.",
-        );
+        setNotice("Account created. Sign in with your new username and password.");
       } else {
         setError(err.message || "Could not create account");
       }
@@ -144,8 +135,7 @@ export function AuthView({
     setNotice("");
     setInvitePreview(null);
     try {
-      const info = await previewInvitation(token);
-      setInvitePreview(info);
+      setInvitePreview(await previewInvitation(token));
     } catch (err: any) {
       setError(err.message || "Could not preview invitation");
     } finally {
@@ -188,9 +178,7 @@ export function AuthView({
         setPrefillUser(uname);
         setInvitePassword("");
         setMode("signin");
-        setNotice(
-          "Invitation accepted. Please sign in with your new credentials.",
-        );
+        setNotice("Invitation accepted. Sign in with your new credentials.");
       } else {
         setError(err.message || "Could not accept invitation");
       }
@@ -217,280 +205,81 @@ export function AuthView({
 
   return (
     <main className="login">
-      <article className="auth-card">
-        <h2 className="brand">
-          <Snowflake /> Blanket Run
-        </h2>
-        <h1>
-          {mode === "signin"
-            ? local
-              ? "Choose demo profile"
-              : "Sign in"
-            : mode === "signup"
-              ? "Create volunteer account"
-              : "Accept invitation"}
-        </h1>
+      <div className="auth-card">
+        <div className="between">
+          <div className="brand-mark" style={{ color: "var(--text)" }}>
+            <span className="brand-icon" aria-hidden="true">
+              <Snowflake />
+            </span>
+            <span className="brand-copy">
+              <span>Blanket Run</span>
+              <small style={{ color: "var(--text-secondary)" }}>
+                Winter Relief Dispatch
+              </small>
+            </span>
+          </div>
+          <ThemeToggleButton theme={theme} onToggle={toggleTheme} compact />
+        </div>
 
-        <div className="tabs auth-tabs" role="tablist" aria-label="Auth modes">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "signin"}
-            className={mode === "signin" ? "tab active" : "tab"}
-            disabled={busy}
-            onClick={() => switchMode("signin")}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "signup"}
-            className={mode === "signup" ? "tab active" : "tab"}
-            disabled={busy || !publicSignupEnabled}
-            title={
-              !publicSignupEnabled
-                ? "Public volunteer signup is disabled in this environment"
-                : undefined
-            }
-            onClick={() => switchMode("signup")}
-          >
-            <UserPlus /> Sign up
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "invite"}
-            className={mode === "invite" ? "tab active" : "tab"}
-            disabled={busy}
-            onClick={() => switchMode("invite")}
-          >
-            <KeyRound /> Invitation
-          </button>
+        <div>
+          <h1>{mode === "signin" ? (local ? "Choose demo profile" : "Sign in") : mode === "signup" ? "Create volunteer account" : "Accept invitation"}</h1>
+          <small className="mt-4">Role-scoped access for shelters, collection hubs, and volunteers.</small>
+        </div>
+
+        <div className="tabs auth-tabs" role="tablist" aria-label="Authentication modes">
+          <button type="button" role="tab" aria-selected={mode === "signin"} className={mode === "signin" ? "tab active" : "tab"} disabled={busy} onClick={() => switchMode("signin")}>Sign in</button>
+          <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "tab active" : "tab"} disabled={busy || !publicSignupEnabled} title={!publicSignupEnabled ? "Public volunteer signup is disabled in this environment" : undefined} onClick={() => switchMode("signup")}><UserPlus /> Sign up</button>
+          <button type="button" role="tab" aria-selected={mode === "invite"} className={mode === "invite" ? "tab active" : "tab"} disabled={busy} onClick={() => switchMode("invite")}><KeyRound /> Invite</button>
         </div>
 
         {notice && <div className="notice">{notice}</div>}
-        {error && (
-          <div className="warning" role="alert">
-            {error}
-          </div>
-        )}
+        {error && <div className="warning" role="alert">{error}</div>}
 
         {mode === "signin" && (
           <form onSubmit={handleSignIn}>
             {local ? (
               <>
-                <Select
-                  label="Local demo profile"
-                  name="user"
-                  value={prefillUser || localUsers[0].id}
-                  options={localUsers.map((u) => ({
-                    value: u.id,
-                    label: u.label,
-                  }))}
-                />
-                <small>
-                  Switch across all 5 operational roles plus a suspended account
-                  to test role permissions and enforcement.
-                </small>
+                <Select label="Local demo profile" name="user" value={prefillUser || localUsers[0].id} options={localUsers.map((u) => ({ value: u.id, label: u.label }))} />
+                <small>Test all 5 operational roles plus a suspended account locally.</small>
               </>
             ) : (
               <>
-                <label>
-                  Username
-                  <input
-                    name="user"
-                    defaultValue={prefillUser}
-                    autoComplete="username"
-                    required
-                  />
-                </label>
-                <label>
-                  Password
-                  <input
-                    name="password"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                  />
-                </label>
-                <label>
-                  Permanent password (first login only)
-                  <input
-                    name="newpass"
-                    type="password"
-                    autoComplete="new-password"
-                  />
-                </label>
+                <label>Username<input name="user" defaultValue={prefillUser} autoComplete="username" required /></label>
+                <PasswordInput name="password" label="Password" autoComplete="current-password" required />
+                <PasswordInput name="newpass" label="Permanent password (first login only)" autoComplete="new-password" />
               </>
             )}
-            <button className="primary" disabled={busy}>
-              {busy ? "Signing in..." : "Open workspace"} <ArrowRight />
-            </button>
+            <button className="primary" disabled={busy}>{busy ? "Signing in..." : "Open workspace"} <ArrowRight /></button>
           </form>
         )}
 
         {mode === "signup" && (
           <form onSubmit={handleSignup}>
             {!publicSignupEnabled && (
-              <div className="warning">
-                Public volunteer signup is disabled in this environment. Use an
-                invitation token or choose a local profile.
-              </div>
+              <div className="warning">Public volunteer signup is disabled in this environment. Use an invitation token or choose a local profile.</div>
             )}
-            <label>
-              Username
-              <input
-                name="user"
-                minLength={3}
-                maxLength={32}
-                pattern="[a-zA-Z0-9._-]{3,32}"
-                autoComplete="username"
-                disabled={busy || !publicSignupEnabled}
-                required
-              />
-            </label>
-            <label>
-              Email
-              <input
-                name="email"
-                type="email"
-                autoComplete="email"
-                disabled={busy || !publicSignupEnabled}
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                minLength={10}
-                value={signupPassword}
-                onChange={(e) => setSignupPassword(e.target.value)}
-                autoComplete="new-password"
-                disabled={busy || !publicSignupEnabled}
-                required
-              />
-            </label>
-            <PasswordChecklist checks={signupChecks} />
-            <small>
-              Self-signup creates a volunteer account in the public workspace.
-              Staff and site managers must join via an administrator invitation.
-            </small>
-            <button
-              className="primary"
-              disabled={busy || !publicSignupEnabled}
-            >
-              {busy ? "Creating account..." : "Create volunteer account"}{" "}
-              <ArrowRight />
+            <label>Username<input name="user" minLength={3} maxLength={32} pattern="[a-zA-Z0-9._-]{3,32}" autoComplete="username" disabled={busy || !publicSignupEnabled} required /></label>
+            <label>Email<input name="email" type="email" autoComplete="email" disabled={busy || !publicSignupEnabled} required /></label>
+            <PasswordInput name="password" label="Password" minLength={10} value={signupPassword} onChange={setSignupPassword} autoComplete="new-password" disabled={busy || !publicSignupEnabled} required />
+            <PasswordChecklist checks={passwordChecks(signupPassword)} />
+            <small>Self-signup creates a volunteer account only. Staff join via invitation.</small>
+            <button className="primary" disabled={busy || !publicSignupEnabled}>
+              {busy ? "Creating account..." : "Create volunteer account"} <ArrowRight />
             </button>
           </form>
         )}
 
         {mode === "invite" && (
-          <div className="invite-flow">
-            <label>
-              Invitation token
-              <input
-                value={inviteToken}
-                onChange={(e) => {
-                  setInviteToken(e.target.value);
-                  setInvitePreview(null);
-                }}
-                placeholder="Paste one-time invitation token"
-                disabled={busy}
-              />
-            </label>
-            <button
-              type="button"
-              disabled={busy || !inviteToken.trim()}
-              onClick={handlePreviewInvite}
-            >
-              {busy && !invitePreview ? "Checking..." : "Preview invitation"}
-            </button>
-
-            {invitePreview && (
-              <div className="invite-summary">
-                <div className="between">
-                  <b>Invitation details</b>
-                  <Chip label={invitePreview.status} />
-                </div>
-                <div className="meta-grid">
-                  <div>
-                    <small>Workspace</small>
-                    <b>{invitePreview.scope}</b>
-                  </div>
-                  <div>
-                    <small>Role</small>
-                    <Chip
-                      label={roleLabel[invitePreview.role] || invitePreview.role}
-                      tone={invitePreview.role}
-                    />
-                  </div>
-                  <div>
-                    <small>Assigned sites</small>
-                    <b>{invitePreview.siteCount}</b>
-                  </div>
-                  <div>
-                    <small>Expires</small>
-                    <b>{formatDateTime(invitePreview.expiresAt)}</b>
-                  </div>
-                </div>
-
-                {invitePreview.status === "pending" && (
-                  <div className="warning">
-                    This invitation is awaiting administrator approval before it
-                    can be accepted.
-                  </div>
-                )}
-                {invitePreview.status !== "pending" &&
-                  invitePreview.status !== "approved" && (
-                    <div className="warning">
-                      This invitation is {invitePreview.status} and cannot be
-                      used.
-                    </div>
-                  )}
-
-                {invitePreview.status === "approved" && (
-                  <form onSubmit={handleAcceptInvite}>
-                    <label>
-                      Choose username
-                      <input
-                        name="user"
-                        minLength={3}
-                        maxLength={32}
-                        pattern="[a-zA-Z0-9._-]{3,32}"
-                        autoComplete="username"
-                        required
-                      />
-                    </label>
-                    <label>
-                      Display name (optional)
-                      <input name="displayName" maxLength={80} />
-                    </label>
-                    <label>
-                      Password
-                      <input
-                        name="password"
-                        type="password"
-                        minLength={10}
-                        value={invitePassword}
-                        onChange={(e) => setInvitePassword(e.target.value)}
-                        autoComplete="new-password"
-                        required
-                      />
-                    </label>
-                    <PasswordChecklist checks={inviteChecks} />
-                    <button className="primary" disabled={busy}>
-                      {busy ? "Activating..." : "Accept and sign in"}{" "}
-                      <ArrowRight />
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
-          </div>
+          <InviteAuthSection
+            inviteToken={inviteToken}
+            onTokenChange={(val) => { setInviteToken(val); setInvitePreview(null); }}
+            invitePreview={invitePreview}
+            invitePassword={invitePassword}
+            onPasswordChange={setInvitePassword}
+            busy={busy}
+            onPreview={handlePreviewInvite}
+            onAccept={handleAcceptInvite}
+          />
         )}
 
         {!local && (
@@ -498,28 +287,10 @@ export function AuthView({
             <button type="button" disabled={busy} onClick={handleGuest}>
               {busy ? "Please wait..." : "Try Guest Demo"} <ArrowRight />
             </button>
-            <small className="centered">
-              Live volunteer sandbox with pre-seeded Delhi data.
-            </small>
+            <small style={{ textAlign: "center" }}>Volunteer sandbox with seeded Delhi data.</small>
           </div>
         )}
-      </article>
+      </div>
     </main>
-  );
-}
-
-function PasswordChecklist({
-  checks,
-}: {
-  checks: ReturnType<typeof passwordChecks>;
-}) {
-  return (
-    <div className="pw-rules" aria-live="polite">
-      <span className={checks.length ? "ok" : ""}>10+ chars</span>
-      <span className={checks.upper ? "ok" : ""}>Uppercase</span>
-      <span className={checks.lower ? "ok" : ""}>Lowercase</span>
-      <span className={checks.number ? "ok" : ""}>Number</span>
-      <span className={checks.symbol ? "ok" : ""}>Symbol</span>
-    </div>
   );
 }

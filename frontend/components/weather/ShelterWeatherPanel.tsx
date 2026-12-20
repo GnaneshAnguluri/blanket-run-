@@ -3,6 +3,7 @@ import type { ShelterWeatherView } from "../../../packages/weather-types";
 import {
   FreshnessBadge, RiskBadge, fmtClock, fmtCoord, fmtDateShort, fmtTemp, fmtWind, wmoLabel,
 } from "./WeatherBadge";
+import { DailyTempChart } from "./DailyTempChart";
 
 export function ShelterWeatherPanel({
   view,
@@ -49,7 +50,7 @@ export function ShelterWeatherPanel({
       <div className="between">
         <div>
           <h2>{view.siteName} <span>{view.ward}</span></h2>
-          <small>Shelter status: {view.status} | Site ID: {view.siteId}</small>
+          <small>Shelter status: {view.status}</small>
         </div>
         <div className="row">
           <RiskBadge level={risk.level} />
@@ -83,7 +84,7 @@ export function ShelterWeatherPanel({
 
       <div className="wx-grid-2">
         <div className="wx-block">
-          <span className="wx-section-label">Current observation</span>
+          <span className="wx-section-label">Current conditions (Open-Meteo)</span>
           {cur ? (
             <>
               <div className="between">
@@ -98,9 +99,9 @@ export function ShelterWeatherPanel({
                   <b>{cur.relativeHumidityPct != null ? `${Math.round(cur.relativeHumidityPct)}%` : "--"}</b>
                 </div>
               </div>
-              <small className="mt-8">Observed: {fmtClock(cur.time)}</small>
+              <small className="mt-8">Last updated: {fmtClock(cur.time)}</small>
             </>
-          ) : <p>Current observation unavailable.</p>}
+          ) : <p>Current conditions unavailable.</p>}
         </div>
 
         <div className="wx-block">
@@ -139,6 +140,9 @@ export function ShelterWeatherPanel({
 
         <div className="wx-block">
           <span className="wx-section-label">Suggested blanket requirement</span>
+          <small>
+            Occupancy: {rec.occupancy != null ? `${rec.occupancy} (configured)` : "Not set (not assumed as 0)"}
+          </small>
           <div className="wx-metrics-mini">
             {blanketStats.map(([label, val]) => (
               <div key={label}><small>{label}</small><b>{val} Blankets</b></div>
@@ -153,7 +157,17 @@ export function ShelterWeatherPanel({
       <div>
         <span className="wx-section-label">Daily forecast (7-day outlook)</span>
         {fc && fc.daily.length > 0 ? (
-          <div className="wx-table-wrap">
+          <>
+            <div className="mt-8 mb-12">
+              <DailyTempChart
+                rows={fc.daily.map((d) => ({
+                  date: d.date,
+                  minTempC: d.tempMinC,
+                  maxTempC: d.tempMaxC,
+                }))}
+              />
+            </div>
+            <div className="wx-table-wrap">
             <table>
               <thead>
                 <tr>
@@ -179,6 +193,7 @@ export function ShelterWeatherPanel({
               </tbody>
             </table>
           </div>
+          </>
         ) : <p>Daily forecast unavailable.</p>}
       </div>
 

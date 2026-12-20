@@ -10,6 +10,71 @@ export type ThermalResolution = {
   freshness: "fresh" | "stale" | "unavailable" | "invalid";
 };
 
+export type ItemThermalPolicy = {
+  /** Whether the <= warmthGateC minimum warmth >= 4 rule applies to new claims. */
+  applyColdGate: boolean;
+  /** Score bonus multiplier per warmth point when <= warmthMinScoreC. */
+  scoreMultiplier: number;
+  /** Short rationale shown in docs and tests. */
+  rationale: string;
+};
+
+/**
+ * Category-specific thermal relevance policy.
+ * Preserves the repository's existing cold-weather gate (warmth >= 4 at <= 4C
+ * for new claims, bypassed on picked-up surplus reroutes) across all categories,
+ * while differentiating cold-weather priority score multipliers by garment role.
+ */
+export const ITEM_THERMAL_POLICY: Record<string, ItemThermalPolicy> = {
+  Blanket: {
+    applyColdGate: true,
+    scoreMultiplier: 3,
+    rationale: "Primary overnight thermal protection.",
+  },
+  "Sleeping bag": {
+    applyColdGate: true,
+    scoreMultiplier: 3,
+    rationale: "Primary overnight insulation for extreme cold.",
+  },
+  Jacket: {
+    applyColdGate: true,
+    scoreMultiplier: 2.5,
+    rationale: "Core outer insulation during low-temperature exposure.",
+  },
+  Sweater: {
+    applyColdGate: true,
+    scoreMultiplier: 2.5,
+    rationale: "Mid-layer core insulation during low-temperature exposure.",
+  },
+  Cap: {
+    applyColdGate: true,
+    scoreMultiplier: 1,
+    rationale: "Thermal accessory; keeps cold-gate invariant with lower priority boost.",
+  },
+  Socks: {
+    applyColdGate: true,
+    scoreMultiplier: 1,
+    rationale: "Thermal accessory; keeps cold-gate invariant with lower priority boost.",
+  },
+};
+
+export function getItemThermalPolicy(itemCategory?: string): ItemThermalPolicy {
+  if (!itemCategory) {
+    return {
+      applyColdGate: true,
+      scoreMultiplier: 3,
+      rationale: "Default core insulation policy.",
+    };
+  }
+  return (
+    ITEM_THERMAL_POLICY[itemCategory] ?? {
+      applyColdGate: true,
+      scoreMultiplier: 3,
+      rationale: "Default core insulation policy.",
+    }
+  );
+}
+
 export type MatchWeatherDecision = {
   eligible: boolean;
   scoreBoost: number;
@@ -78,18 +143,22 @@ export function evaluateMatchWeather(
   record: ShelterWeatherRecord | undefined,
   legacyGlobalLow: number | undefined,
   config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
+  itemCategory?: string,
 ): MatchWeatherDecision {
   const thermal = resolveShelterMinTemp(record, legacyGlobalLow);
+  const policy = getItemThermalPolicy(itemCategory);
   const { warmthGateC, warmthMinScoreC } = config.coldThresholds;
   const coldGate =
-    thermal.minTempC !== null && thermal.minTempC <= warmthGateC;
+    policy.applyColdGate &&
+    thermal.minTempC !== null &&
+    thermal.minTempC <= warmthGateC;
   const scoreBoostActive =
     thermal.minTempC !== null && thermal.minTempC <= warmthMinScoreC;
   const requiredWarmth = isRedirect
     ? needWarmth
     : Math.max(needWarmth, coldGate ? 4 : 1);
   const eligible = lotWarmth >= requiredWarmth;
-  const scoreBoost = scoreBoostActive ? lotWarmth * 3 : 0;
+  const scoreBoost = scoreBoostActive ? lotWarmth * policy.scoreMultiplier : 0;
 
   let explanation: string;
   if (thermal.minTempC === null) {
@@ -106,6 +175,8 @@ export function evaluateMatchWeather(
       explanation = `${label} ${tempStr}; surplus reroute bypasses warmth gate.`;
     } else if (!eligible && coldGate) {
       explanation = `${label} ${tempStr} requires warmth >= 4 for new claims.`;
+    } else if (!policy.applyColdGate && thermal.minTempC <= warmthGateC) {
+      explanation = `${label} ${tempStr}; ${itemCategory} accessory exempt from warmth >= 4 gate (+${scoreBoost} priority).`;
     } else if (scoreBoostActive) {
       explanation = `${label} ${tempStr} adds +${scoreBoost} warmth priority.`;
     } else {

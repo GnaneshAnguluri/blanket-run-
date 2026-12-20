@@ -226,11 +226,29 @@ export type WeatherMetricsSnapshot = {
   lastLatencyMs: number | null;
 };
 
+export type WeatherAlertSummary = {
+  dedupKey: string;
+  siteId: string;
+  siteName: string;
+  kind:
+    | "risk_escalated"
+    | "forecast_unavailable"
+    | "forecast_stale"
+    | "cold_drop"
+    | "exposure_rising";
+  severity: "info" | "warning" | "critical";
+  status: "active" | "updated" | "resolved" | "suppressed";
+  title: string;
+  detail: string;
+  timestamp: number;
+};
+
 export type OrgWeatherSummary = {
   scope: string;
   attribution: { text: string; url: string };
   config?: WeatherConfig;
   shelters: ShelterWeatherView[];
+  alerts?: WeatherAlertSummary[];
   stats: {
     total: number;
     fresh: number;

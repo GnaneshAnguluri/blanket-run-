@@ -1,35 +1,90 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { active, demand, type State } from "../packages/shared";
+import {
+  active,
+  demand,
+  effectiveNeedPriority,
+  type Site,
+  type State,
+} from "../packages/shared";
 
-export default function WinterMap({ s }: { s: State }) {
+export type MapFilter = "all" | "critical" | "hubs" | "runs";
+
+export default function WinterMap({
+  s,
+  tall,
+  filter = "all",
+  onSelectSite,
+}: {
+  s: State;
+  tall?: boolean;
+  filter?: MapFilter;
+  onSelectSite?: (site: Site) => void;
+}) {
   const div = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
   const fittedCountRef = useRef(0);
+  const selectRef = useRef(onSelectSite);
+  selectRef.current = onSelectSite;
 
   useEffect(() => {
     if (!div.current) return;
     const map = L.map(div.current, {
       zoomControl: false,
       scrollWheelZoom: false,
-      zoomSnap: 0.25,
+      zoomSnap: 1,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
     }).setView([28.55, 77.22], 12);
     L.control.zoom({ position: "bottomright" }).addTo(map);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 19,
+      keepBuffer: 4,
+      updateWhenIdle: false,
     }).addTo(map);
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+
+    let raf = 0;
+    const resize = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const m = mapRef.current;
+        if (!m) return;
+        try {
+          m.stop();
+          m.invalidateSize({ animate: false, pan: false });
+          tiles.redraw();
+        } catch {
+          // Ignore transient resize errors while unmounting
+        }
+      });
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(div.current);
+    const t1 = window.setTimeout(resize, 220);
+    const t2 = window.setTimeout(resize, 420);
+
     return () => {
-      map.remove();
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      ro.disconnect();
       mapRef.current = null;
       layerRef.current = null;
       fittedCountRef.current = 0;
+      try {
+        map.stop();
+        map.remove();
+      } catch {
+        // Ignore teardown race during unmount
+      }
     };
   }, []);
 
@@ -51,30 +106,64 @@ export default function WinterMap({ s }: { s: State }) {
         .map((x) => pos(x.id))
         .filter((p): p is L.LatLngTuple => p !== null);
       if (coords.length > 0) {
-        map.fitBounds(coords, { padding: [44, 38], maxZoom: 14 });
+        map.fitBounds(coords, {
+          paddingTopLeft: [64, 42],
+          paddingBottomRight: [64, 46],
+          maxZoom: 13,
+        });
         fittedCountRef.current = s.sites.length;
       }
     }
 
-    for (const c of s.claims.filter(active)) {
+    const activeClaims = s.claims.filter(active);
+    const activeSiteIds = new Set<string>();
+    for (const c of activeClaims) {
       const lot = s.lots.find((x) => x.id === c.lot);
       const need = s.needs.find((x) => x.id === c.need);
-      if (!lot || !need) continue;
-      const a = pos(lot.site);
-      const b = pos(need.site);
-      if (!a || !b) continue;
-      L.polyline([a, b], {
-        color: c.surplus ? "#ff8860" : "#5fe1c0",
-        weight: 3,
-        dashArray: "6 7",
-      }).addTo(layer);
+      if (lot) activeSiteIds.add(lot.site);
+      if (need) activeSiteIds.add(need.site);
+    }
+
+    if (filter === "all" || filter === "runs" || filter === "critical") {
+      for (const c of activeClaims) {
+        const lot = s.lots.find((x) => x.id === c.lot);
+        const need = s.needs.find((x) => x.id === c.need);
+        if (!lot || !need) continue;
+        const a = pos(lot.site);
+        const b = pos(need.site);
+        if (!a || !b) continue;
+        L.polyline([a, b], {
+          color: c.surplus ? "#C2410C" : "#0369A1",
+          weight: c.surplus ? 3.5 : 2.8,
+          dashArray: c.surplus ? "6 6" : "5 6",
+          opacity: 0.9,
+        }).addTo(layer);
+      }
     }
 
     const sitesWithPos = s.sites
       .map((x) => ({ x, point: pos(x.id) }))
-      .filter((entry): entry is { x: (typeof s.sites)[number]; point: L.LatLngTuple } => entry.point !== null);
+      .filter(
+        (entry): entry is { x: Site; point: L.LatLngTuple } =>
+          entry.point !== null,
+      )
+      .filter(({ x }) => {
+        if (filter === "hubs") return x.kind === "point";
+        if (filter === "runs") return activeSiteIds.has(x.id);
+        if (filter === "critical") {
+          return (
+            x.kind === "point" ||
+            s.needs.some(
+              (n) =>
+                n.site === x.id &&
+                effectiveNeedPriority(s, n) === "Critical" &&
+                demand(s, n).gap > 0,
+            )
+          );
+        }
+        return true;
+      });
 
-    // Offset tooltips for closely spaced sites so labels don't overlap neighboring markers.
     for (let i = 0; i < sitesWithPos.length; i++) {
       const { x, point } = sitesWithPos[i];
       const status = x.status ?? "active";
@@ -82,7 +171,7 @@ export default function WinterMap({ s }: { s: State }) {
       const urgent = s.needs.some(
         (n) =>
           n.site === x.id &&
-          n.priority === "Critical" &&
+          effectiveNeedPriority(s, n) === "Critical" &&
           demand(s, n).gap > 0,
       );
       const classes = [
@@ -101,44 +190,59 @@ export default function WinterMap({ s }: { s: State }) {
       if (status !== "active") {
         const badge = document.createElement("em");
         badge.className = "map-status";
-        badge.textContent =
-          status === "archived" ? " Archived" : " Inactive";
+        badge.textContent = status === "archived" ? " · Archived" : " · Inactive";
         label.appendChild(badge);
       }
 
-      const direction: L.Direction =
-        x.name.includes("Green Park")
+      const direction: L.Direction = x.name.includes("Seva Centre")
+        ? "top"
+        : x.name.includes("Lajpat")
           ? "top"
-          : x.name.includes("Hauz Khas")
+          : x.name.includes("Green Park")
             ? "left"
-            : i % 2 === 0
-              ? "bottom"
-              : "right";
+            : x.name.includes("Hauz Khas")
+              ? "left"
+              : x.name.includes("Udaan")
+                ? "left"
+                : x.name.includes("Savera")
+                  ? "bottom"
+                  : x.name.includes("Asha Night")
+                    ? "bottom"
+                    : i % 2 === 0
+                      ? "bottom"
+                      : "top";
       const offset: L.PointExpression =
         direction === "top"
           ? [0, -14]
           : direction === "left"
             ? [-16, 0]
-            : direction === "right"
-              ? [16, 0]
-              : [0, 12];
+            : [0, 12];
 
-      L.marker(point, {
+      const marker = L.marker(point, {
         title: status === "active" ? x.name : `${x.name} (${status})`,
         icon: L.divIcon({
           className: classes,
-          html: isPoint ? "&#9670;" : "&#8962;",
+          html: isPoint ? "H" : "S",
           iconSize: [28, 28],
         }),
-      })
-        .bindTooltip(label, {
-          permanent: true,
-          direction,
-          offset,
-        })
-        .addTo(layer);
+      }).bindTooltip(label, {
+        permanent: true,
+        direction,
+        offset,
+      });
+      marker.on("click", () => {
+        selectRef.current?.(x);
+      });
+      marker.addTo(layer);
     }
-  }, [s.sites, s.claims, s.needs, s.lots]);
+  }, [s.sites, s.claims, s.needs, s.lots, filter]);
 
-  return <div ref={div} className="map" />;
+  return (
+    <div
+      ref={div}
+      className={`map${tall ? " map-tall" : ""}`}
+      role="region"
+      aria-label="Shelter and collection point dispatch map"
+    />
+  );
 }

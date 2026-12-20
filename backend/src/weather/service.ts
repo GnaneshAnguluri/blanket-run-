@@ -13,6 +13,7 @@ import {
 } from "../../../packages/weather-types.ts";
 import { Problem } from "../domain.ts";
 import { calculateShelterBlanketDemand } from "./demand.ts";
+import { deriveActiveWeatherAlerts } from "./alerts.ts";
 import { computeFreshness, type WeatherStore } from "./persistence.ts";
 import { assessShelterColdRisk } from "./risk.ts";
 
@@ -220,11 +221,15 @@ export async function buildOrgWeatherSummary(
     }
   }
 
+  const alerts =
+    p.role === "point_manager" ? [] : deriveActiveWeatherAlerts(views, now);
+
   return {
     scope: s.scope,
     attribution: { text: OPEN_METEO_ATTRIBUTION_TEXT, url: OPEN_METEO_ATTRIBUTION_URL },
     ...(p.role === "admin" ? { config } : {}),
     shelters: views,
+    alerts,
     stats,
     ...(p.role === "admin" && metrics ? { metrics } : {}),
   };

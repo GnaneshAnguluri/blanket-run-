@@ -24,6 +24,7 @@ import {
   weights,
   vehicles,
   urgency,
+  priorityModes,
   roles,
   siteStatuses,
   needStatuses,
@@ -376,7 +377,7 @@ const input = z.object({
   size: z.enum(sizes).optional(),
   warmth: optionalInt(1, 5),
   condition: z.enum(conditions).optional(),
-  priority: z.enum(urgency).optional(),
+  priority: z.enum(priorityModes).optional(),
   open: z.boolean().optional(),
   vehicle: z
     .enum(Object.keys(vehicles) as [keyof typeof vehicles])

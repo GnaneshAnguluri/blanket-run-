@@ -1,7 +1,11 @@
-import { evaluateMatchWeather } from "./weather-policy.ts";
-import type {
-  ShelterWeatherRecord,
-  WeatherConfig,
+import {
+  evaluateMatchWeather,
+  resolveShelterMinTemp,
+} from "./weather-policy.ts";
+import {
+  DEFAULT_WEATHER_CONFIG,
+  type ShelterWeatherRecord,
+  type WeatherConfig,
 } from "./weather-types.ts";
 
 export const weights = {
@@ -20,6 +24,9 @@ export const vehicles = {
   Van: 240,
 };
 export const urgency = ["Normal", "High", "Critical"] as const;
+export const priorityModes = ["Auto", ...urgency] as const;
+export type PriorityLevel = (typeof urgency)[number];
+export type PriorityMode = (typeof priorityModes)[number];
 export const sizes = ["Any", "S", "M", "L", "XL", "Child"] as const;
 export const conditions = ["New", "Good", "Needs wash", "Damaged"] as const;
 export const roles = [
@@ -378,6 +385,31 @@ export function mode(s: State, user: string): Vehicle {
   return s.profiles.find((p) => p.id === user)?.vehicle ?? "Car";
 }
 
+export function resolveNeedPriority(
+  priority: string | undefined,
+  siteWeather?: ShelterWeatherRecord,
+  legacyGlobalLow?: number,
+  config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
+): PriorityLevel {
+  if (priority === "Critical" || priority === "High" || priority === "Normal") {
+    return priority;
+  }
+  const thermal = resolveShelterMinTemp(siteWeather, legacyGlobalLow);
+  if (thermal.minTempC === null) return "Normal";
+  if (thermal.minTempC <= config.coldThresholds.criticalMinC) return "Critical";
+  if (thermal.minTempC <= config.coldThresholds.highMinC) return "High";
+  return "Normal";
+}
+
+export function effectiveNeedPriority(
+  s: Pick<State, "low">,
+  n: Pick<Need, "priority" | "site">,
+  weatherMap?: Record<string, ShelterWeatherRecord>,
+  config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
+): PriorityLevel {
+  return resolveNeedPriority(n.priority, weatherMap?.[n.site], s.low, config);
+}
+
 export function matches(
   s: State,
   user: string,
@@ -404,6 +436,7 @@ export function matches(
           weatherMap?.[n.site],
           s.low,
           weatherConfig,
+          l.item,
         );
         if (
           n.id === redirect?.need ||
@@ -415,8 +448,14 @@ export function matches(
         )
           return [];
         const km = distance(fromSite, toSite);
+        const resolvedPriority = resolveNeedPriority(
+          n.priority,
+          weatherMap?.[n.site],
+          s.low,
+          weatherConfig,
+        );
         const score =
-          urgency.indexOf(n.priority as (typeof urgency)[number]) * 100 +
+          urgency.indexOf(resolvedPriority) * 100 +
           wx.scoreBoost +
           (10 * Math.min(qty, gap)) / gap -
           km;

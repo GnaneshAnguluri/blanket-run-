@@ -10,6 +10,7 @@ import {
   audit,
   matches,
   normalizeState,
+  resolveNeedPriority,
   type Claim,
   type Person,
   type State,
@@ -269,4 +270,37 @@ test("matching enforces shelter-specific cold gate, boost, reroute bypass, legac
   lowLot.warmth = 5;
   const okClaim = change(base, dev, { op: "claim", version: base.version, lot: lowLot.id, need: targetNeed.id }, NOW, { weatherMap: coldMap });
   assert.deepEqual(audit(okClaim.s), []);
+});
+
+test("Auto priority resolves from shelter weather thresholds, keeps manual overrides, and scores matches dynamically", () => {
+  const criticalWx = makeRecord({ siteId: "3", nightMins: [3.5, 5] });
+  const highWx = makeRecord({ siteId: "3", nightMins: [5.5, 7] });
+  const warmWx = makeRecord({ siteId: "3", nightMins: [12, 14] });
+
+  assert.equal(resolveNeedPriority("Auto", criticalWx), "Critical");
+  assert.equal(resolveNeedPriority("Auto", highWx), "High");
+  assert.equal(resolveNeedPriority("Auto", warmWx), "Normal");
+  assert.equal(resolveNeedPriority("Auto", undefined), "Normal");
+  assert.equal(resolveNeedPriority("Normal", criticalWx), "Normal");
+  assert.equal(resolveNeedPriority("Critical", warmWx), "Critical");
+  assert.equal(resolveNeedPriority("Auto", undefined, 4), "Critical");
+  assert.equal(resolveNeedPriority("Auto", undefined, 6), "High");
+  assert.equal(resolveNeedPriority("Auto", undefined, 10), "Normal");
+
+  const base = seed("Delhi");
+  const staff: Person = { id: "Meera", role: "shelter_staff", scope: "Delhi", siteIds: ["3"] };
+  const created = change(
+    base,
+    staff,
+    { op: "need", version: base.version, site: "3", item: "Blanket", size: "Any", warmth: 4, qty: 20, priority: "Auto" },
+    NOW,
+  );
+  const autoNeed = created.s.needs.find((n) => n.priority === "Auto")!;
+  assert.ok(autoNeed);
+
+  const warmMatches = matches(created.s, "Dev", undefined, { "3": warmWx }).filter((m) => m.n.id === autoNeed.id);
+  const coldMatches = matches(created.s, "Dev", undefined, { "3": criticalWx }).filter((m) => m.n.id === autoNeed.id);
+  assert.ok(coldMatches.length > 0 && warmMatches.length > 0);
+  // Critical auto-priority (+200 vs 0) + cold score boost should decisively outrank warm Auto match
+  assert.ok(coldMatches[0].score >= warmMatches[0].score + 200);
 });

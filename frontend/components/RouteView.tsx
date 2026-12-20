@@ -1,0 +1,213 @@
+import React, { useMemo, useState } from "react";
+import { List, Map as MapIcon } from "lucide-react";
+import {
+  type Claim,
+  type Person,
+  type Site,
+  type State,
+  active,
+  load,
+  matches,
+  mode,
+  site,
+  vehicles,
+} from "../../packages/shared";
+import WinterMap, { type MapFilter } from "../Map";
+import type { SubmitFn } from "./AdminViews";
+import { ActiveRunCard, MatchedLotCard } from "./RouteCards";
+import {
+  ConfirmDialog,
+  EmptyState,
+  PhotoButton,
+  StatusBadge,
+  formatDateTime,
+} from "./Shared";
+
+export function RouteView({
+  s,
+  person,
+  busy,
+  submit,
+  t,
+}: {
+  s: State;
+  person: Person;
+  busy: boolean;
+  submit: SubmitFn;
+  t: (a: string, b: string) => string;
+}) {
+  const user = person.id;
+  const [viewTab, setViewTab] = useState<"stops" | "history">("stops");
+  const [mobilePane, setMobilePane] = useState<"list" | "map">("list");
+  const [mapFilter, setMapFilter] = useState<MapFilter>("all");
+  const [selectedSite, setSelectedSite] = useState<Site | null>(null);
+  const [returnTarget, setReturnTarget] = useState<Claim | null>(null);
+
+  const runs = useMemo(() => s.claims.filter(active), [s.claims]);
+  const mine = useMemo(() => runs.filter((c) => c.user === user), [runs, user]);
+  const historyClaims = useMemo(
+    () =>
+      s.claims
+        .filter((c) => c.user === user && !active(c))
+        .sort((a, b) => (b.done ?? b.created) - (a.done ?? a.created)),
+    [s.claims, user],
+  );
+  const candidates = useMemo(() => matches(s, user), [s, user]);
+  const candidateLots = useMemo(
+    () => Array.from(new Set(candidates.map((x) => x.l))),
+    [candidates],
+  );
+  const vehicle = mode(s, user);
+  const used = load(s, user);
+  const locationName = (id: string) => site(s, id)?.name || id;
+
+  return (
+    <div className="stack">
+      <article>
+        <div className="between">
+          <div>
+            <h2 className="tabular">
+              {t("Vehicle capacity", "वाहन क्षमता")} · {used} / {vehicles[vehicle]}
+            </h2>
+            <small>Select your active vehicle to recalculate eligible bundles.</small>
+          </div>
+          <div className="row">
+            <select aria-label="Vehicle" style={{ width: "auto", minWidth: 140 }} value={vehicle} disabled={busy} onChange={(e) => submit("shift", { vehicle: e.target.value })}>
+              {Object.keys(vehicles).map((x) => <option key={x}>{x}</option>)}
+            </select>
+            <div className="tabs view-toggle-mobile" role="tablist" aria-label="Switch list or map">
+              <button type="button" role="tab" aria-selected={mobilePane === "list"} className={mobilePane === "list" ? "tab active" : "tab"} onClick={() => setMobilePane("list")}>
+                <List /> List
+              </button>
+              <button type="button" role="tab" aria-selected={mobilePane === "map"} className={mobilePane === "map" ? "tab active" : "tab"} onClick={() => setMobilePane("map")}>
+                <MapIcon /> Map
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="bar primary mt-8">
+          <i style={{ width: Math.min(100, (100 * used) / vehicles[vehicle]) + "%" }} />
+        </div>
+      </article>
+
+      <article className={mobilePane === "list" ? "mapbox route-hide-mobile" : "mapbox"}>
+        <div className="between">
+          <div className="tabs" role="tablist" aria-label="Map filter">
+            {(
+              [
+                ["all", "All sites"],
+                ["critical", "Critical"],
+                ["hubs", "Hubs"],
+                ["runs", "Active runs"],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button key={k} type="button" role="tab" aria-selected={mapFilter === k} className={mapFilter === k ? "tab active" : "tab"} onClick={() => setMapFilter(k)}>
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <div className="map-legend">
+            <span><i className="legend-dot hub" />Hub</span>
+            <span><i className="legend-dot shelter" />Shelter</span>
+            <span><i className="legend-dot critical" />Critical</span>
+            <span><i className="legend-dot surplus" />Surplus</span>
+          </div>
+        </div>
+        <WinterMap s={s} tall filter={mapFilter} onSelectSite={setSelectedSite} />
+        {selectedSite && (
+          <div className="op-item">
+            <div className="between">
+              <b>{selectedSite.name}</b>
+              <div className="row">
+                <StatusBadge label={selectedSite.kind === "point" ? "Collection point" : "Shelter"} tone={selectedSite.kind} />
+                <button type="button" className="ghost sm" onClick={() => setSelectedSite(null)}>Dismiss</button>
+              </div>
+            </div>
+            <small>{selectedSite.ward} · {selectedSite.lat.toFixed(4)}, {selectedSite.lng.toFixed(4)}{selectedSite.address ? ` · ${selectedSite.address}` : ""}</small>
+          </div>
+        )}
+      </article>
+
+      <div className={`grid two${mobilePane === "map" ? " route-hide-mobile" : ""}`}>
+        <article>
+          <div className="panel-header">
+            <h2>{t("My stops", "मेरे पड़ाव")}</h2>
+            <div className="tabs" role="tablist" aria-label="Route tabs">
+              <button type="button" role="tab" aria-selected={viewTab === "stops"} className={viewTab === "stops" ? "tab active" : "tab"} onClick={() => setViewTab("stops")}>
+                Active ({mine.length})
+              </button>
+              <button type="button" role="tab" aria-selected={viewTab === "history"} className={viewTab === "history" ? "tab active" : "tab"} onClick={() => setViewTab("history")}>
+                History ({historyClaims.length})
+              </button>
+            </div>
+          </div>
+
+          {viewTab === "stops" ? (
+            mine.length > 0 ? (
+              <div className="stack-sm">
+                {mine.map((c) => (
+                  <ActiveRunCard key={c.id} s={s} claim={c} user={user} busy={busy} submit={submit} onReturn={setReturnTarget} t={t} />
+                ))}
+              </div>
+            ) : (
+              <EmptyState title="No active stops" description="Claim a matched pickup to start a run." />
+            )
+          ) : historyClaims.length > 0 ? (
+            <div className="stack-sm">
+              {historyClaims.map((c) => {
+                const l = s.lots.find((x) => x.id === c.lot);
+                const n = s.needs.find((x) => x.id === c.need);
+                return (
+                  <section className="op-item" key={c.id}>
+                    <div className="between">
+                      <b>{c.qty} {l?.item || "items"} -&gt; {n ? locationName(n.site) : c.need}</b>
+                      <StatusBadge label={c.status} />
+                    </div>
+                    <small className="tabular">Claim {c.id} · {formatDateTime(c.done ?? c.created)}</small>
+                    {c.photo && (
+                      <div className="row"><PhotoButton photoKey={c.photo} title={`Delivery ${c.id}`} /></div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState title="No past deliveries yet" />
+          )}
+        </article>
+
+        <article>
+          <div className="panel-header">
+            <h2>
+              Matched pickups <span className="count-pill">{candidateLots.length}</span>
+            </h2>
+          </div>
+          {!candidateLots.length ? (
+            <EmptyState title="No matching bundles" description="No whole bundles fit your vehicle and open requests." />
+          ) : (
+            <div className="stack-sm">
+              {candidateLots.map((l) => (
+                <MatchedLotCard key={l.id} s={s} lot={l} options={candidates.filter((m) => m.l.id === l.id)} busy={busy} submit={submit} t={t} />
+              ))}
+            </div>
+          )}
+        </article>
+      </div>
+
+      {returnTarget && (
+        <ConfirmDialog
+          title={returnTarget.status === "Reserved" ? "Release reservation" : "Confirm return to point"}
+          description={returnTarget.status === "Reserved" ? "Release this reservation so another volunteer can claim it?" : "Are the items physically back at the collection point?"}
+          confirmLabel={returnTarget.status === "Reserved" ? "Release" : "Confirm return"}
+          danger
+          busy={busy}
+          onCancel={() => setReturnTarget(null)}
+          onConfirm={async () => {
+            await submit("release", { claim: returnTarget.id });
+            setReturnTarget(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
