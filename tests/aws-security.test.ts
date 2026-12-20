@@ -20,9 +20,12 @@ import {
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import {
+  DEMO_USERS,
   GUEST_USER,
   createCognitoUserSafely,
+  ensureDemoIdentity,
   ensureGuestIdentity,
+  isReservedUsername,
   publicVolunteerSignup,
   setCognitoUserEnabled,
   syncCognitoUserRole,
@@ -234,6 +237,90 @@ test("ensureGuestIdentity assigns volunteer only, handles UsernameExistsExceptio
   assert.equal(createAdd?.cmd.input.GroupName, "volunteer");
 });
 
+test("ensureDemoIdentity validates role, provisions single-role Cognito user, and strips stray groups", async () => {
+  const invalidClient = new MockClient(() => ({}));
+  await assert.rejects(
+    ensureDemoIdentity(invalidClient, {
+      userPoolId: "pool-1",
+      clientId: "client-1",
+      password: "DemoPassword#1",
+      role: "superadmin" as any,
+    }),
+    isStatus(422),
+  );
+
+  // Existing demo_coordinator with stray admin + volunteer groups converges to coordinator only
+  const existingClient = new MockClient((cmd) => {
+    if (cmd instanceof AdminListGroupsForUserCommand) {
+      return { Groups: [{ GroupName: "admin" }, { GroupName: "volunteer" }] };
+    }
+    if (cmd instanceof AdminInitiateAuthCommand) {
+      return {
+        AuthenticationResult: {
+          IdToken: "demo-id-token",
+          AccessToken: "demo-access-token",
+          RefreshToken: "demo-refresh-token",
+        },
+      };
+    }
+    return {};
+  });
+
+  const session = await ensureDemoIdentity(existingClient, {
+    userPoolId: "pool-1",
+    clientId: "client-1",
+    password: "DemoPassword#1",
+    role: "coordinator",
+  });
+  assert.equal(session.idToken, "demo-id-token");
+  assert.equal(session.accessToken, "demo-access-token");
+  assert.equal(session.refreshToken, "demo-refresh-token");
+  assert.equal(session.username, "demo_coordinator");
+  assert.equal(session.role, "coordinator");
+  assert.equal(session.scope, "demo#south_delhi");
+
+  const removedGroups = existingClient.calls
+    .filter((c) => c.cmd instanceof AdminRemoveUserFromGroupCommand)
+    .map((c) => c.cmd.input.GroupName)
+    .sort();
+  assert.deepEqual(removedGroups, ["admin", "volunteer"]);
+  const addedGroups = existingClient.calls
+    .filter((c) => c.cmd instanceof AdminAddUserToGroupCommand)
+    .map((c) => c.cmd.input.GroupName);
+  assert.deepEqual(addedGroups, ["coordinator"]);
+  assert.ok(
+    existingClient.calls.some((c) => c.cmd instanceof AdminUserGlobalSignOutCommand),
+  );
+
+  // Fresh demo_shelter_staff assigns default site custom attribute
+  const freshClient = new MockClient((cmd) => {
+    if (cmd instanceof AdminGetUserCommand) {
+      const err = new Error("Not found");
+      err.name = "UserNotFoundException";
+      throw err;
+    }
+    if (cmd instanceof AdminInitiateAuthCommand) {
+      return { AuthenticationResult: { IdToken: "staff-id-token" } };
+    }
+    return {};
+  });
+  const staff = await ensureDemoIdentity(freshClient, {
+    userPoolId: "pool-1",
+    clientId: "client-1",
+    password: "DemoPassword#1",
+    role: "shelter_staff",
+    siteIds: ["3", "6"],
+  });
+  assert.equal(staff.username, "demo_shelter_staff");
+  assert.equal(staff.idToken, "staff-id-token");
+  const createCall = freshClient.calls.find(
+    (c) => c.cmd instanceof AdminCreateUserCommand,
+  );
+  assert.equal(createCall?.cmd.input.Username, "demo_shelter_staff");
+  const attrs = createCall?.cmd.input.UserAttributes as Array<{ Name: string; Value: string }>;
+  assert.equal(attrs.find((a) => a.Name === "custom:site")?.Value, "3");
+});
+
 test("publicVolunteerSignup enforces disabled flag, blocks guest_demo, ignores spoofed claims, sets email_verified false", async () => {
   const client = new MockClient(() => ({}));
 
@@ -256,6 +343,19 @@ test("publicVolunteerSignup enforces disabled flag, blocks guest_demo, ignores s
     }),
     isStatus(422),
   );
+
+  for (const reserved of Object.values(DEMO_USERS)) {
+    assert.equal(isReservedUsername(reserved), true);
+    await assert.rejects(
+      publicVolunteerSignup(client, {
+        userPoolId: "pool-1",
+        publicScope: "publicOrg#delhi",
+        enabled: true,
+        raw: { username: reserved, email: "r@example.com", password: "StrongPassword#1" },
+      }),
+      isStatus(422),
+    );
+  }
 
   const created = await publicVolunteerSignup(client, {
     userPoolId: "pool-1",

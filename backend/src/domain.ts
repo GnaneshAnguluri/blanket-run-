@@ -92,6 +92,10 @@ const isPrivilegedRole = (role: Role) =>
 
 const usernamePattern = /^[a-zA-Z0-9._-]{3,32}$/;
 const RESERVED_USERNAMES = new Set(["guest_demo"]);
+const isReservedUsername = (name: string) => {
+  const lower = name.trim().toLowerCase();
+  return RESERVED_USERNAMES.has(lower) || lower.startsWith("demo_");
+};
 const emailSchema = z.email();
 
 function pushHistory(target: { history?: HistoryEntry[] }, entry: HistoryEntry) {
@@ -1696,7 +1700,7 @@ export function acceptInvitation(
     422,
   );
   requireThat(
-    !RESERVED_USERNAMES.has(username.toLowerCase()),
+    !isReservedUsername(username),
     "That username is reserved.",
     422,
   );

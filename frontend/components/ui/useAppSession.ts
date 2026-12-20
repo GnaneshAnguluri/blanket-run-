@@ -203,7 +203,8 @@ export function useAppSession(t: (a: string, b: string) => string) {
     let attempt = 0;
     let closed = false;
     const connect = async () => {
-      if (!import.meta.env.VITE_WS_URL || local || closed || wsBlockedRef.current) return;
+      const wsUrl = String(import.meta.env.VITE_WS_URL || "").trim();
+      if (!/^wss?:\/\//.test(wsUrl) || local || closed || wsBlockedRef.current) return;
       const retry = () => {
         if (closed || wsBlockedRef.current) return;
         const base = Math.min(60000, 2000 * 2 ** attempt);
@@ -213,14 +214,14 @@ export function useAppSession(t: (a: string, b: string) => string) {
       try {
         const { ticket } = await api<{ ticket: string }>("/api/socket");
         if (closed || epoch !== sessionEpoch.current || wsBlockedRef.current) return;
-        socket = new WebSocket(import.meta.env.VITE_WS_URL + "?ticket=" + encodeURIComponent(ticket));
+        socket = new WebSocket(wsUrl + "?ticket=" + encodeURIComponent(ticket));
         socket.onopen = () => { attempt = 0; };
         socket.onmessage = () => { if (!wsBlockedRef.current) void refresh(false); };
         socket.onerror = () => { socket?.close(); };
         socket.onclose = retry;
       } catch (e: any) {
-        if (e?.status === 401 || e?.status === 403) {
-          wsBlockedRef.current = true;
+        if (e?.status === 401 || e?.status === 403 || e?.status === 404 || e?.status === 405) {
+          if (e.status === 401 || e.status === 403) wsBlockedRef.current = true;
           if (e.status === 401 && epoch === sessionEpoch.current) expireSession();
           return;
         }

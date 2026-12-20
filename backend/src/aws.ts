@@ -22,11 +22,13 @@ import {
   type Claim,
   type Invitation,
   type Person,
+  type Role,
   type State,
   active,
   audit,
   isOpenNeed,
   normalizeState,
+  roles,
   userSiteIds,
 } from "../../packages/shared.ts";
 import { Problem, hash, id as makeId, safeEqualHex, seed } from "./domain.ts";
@@ -46,10 +48,12 @@ import {
   sweep,
 } from "./service.ts";
 import {
+  DEMO_USERS,
   GUEST_SCOPE,
-  GUEST_USER,
   createCognitoUserSafely,
+  ensureDemoIdentity,
   ensureGuestIdentity,
+  isReservedUsername,
   publicVolunteerSignup,
   setCognitoUserEnabled,
   syncCognitoUserRole,
@@ -335,14 +339,11 @@ const db: DB = {
   },
 };
 
-async function guestSession() {
-  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID) {
-    throw new Problem("Guest demo disabled", 403);
-  }
+async function getOrCreateConfigPassword(sk: string): Promise<string> {
   const cfg = await ddb.send(
     new GetCommand({
       TableName,
-      Key: key("config", "guest"),
+      Key: key("config", sk),
       ConsistentRead: true,
     }),
   );
@@ -358,7 +359,7 @@ async function guestSession() {
       await ddb.send(
         new PutCommand({
           TableName,
-          Item: { ...key("config", "guest"), password },
+          Item: { ...key("config", sk), password },
           ConditionExpression: "attribute_not_exists(pk)",
         }),
       );
@@ -367,13 +368,17 @@ async function guestSession() {
       const again = await ddb.send(
         new GetCommand({
           TableName,
-          Key: key("config", "guest"),
+          Key: key("config", sk),
           ConsistentRead: true,
         }),
       );
       password = again.Item?.password as string;
     }
   }
+  return password;
+}
+
+async function seedGuestBoardIfMissing(): Promise<void> {
   const existing = await ddb.send(
     new GetCommand({
       TableName,
@@ -381,45 +386,163 @@ async function guestSession() {
       ConsistentRead: true,
     }),
   );
-  if (!existing.Item) {
-    const initial = seed(GUEST_SCOPE, true);
-    initial.version = 1;
-    const tx: TxItems = [
-      {
+  if (existing.Item) return;
+  const initial = seed(GUEST_SCOPE, true);
+  initial.version = 1;
+  const tx: TxItems = [
+    {
+      Put: {
+        TableName,
+        Item: { ...key(GUEST_SCOPE, "meta"), version: 1, low: initial.low },
+        ConditionExpression: "attribute_not_exists(pk)",
+      },
+    },
+    {
+      Put: {
+        TableName,
+        Item: { ...key("tenants", GUEST_SCOPE), scope: GUEST_SCOPE },
+      },
+    },
+  ];
+  for (const field of fields) {
+    for (const data of initial[field]) {
+      tx.push({
         Put: {
           TableName,
-          Item: { ...key(GUEST_SCOPE, "meta"), version: 1, low: initial.low },
-          ConditionExpression: "attribute_not_exists(pk)",
+          Item: { ...key(GUEST_SCOPE, field + "#" + data.id), data, field },
         },
-      },
-      {
-        Put: {
-          TableName,
-          Item: { ...key("tenants", GUEST_SCOPE), scope: GUEST_SCOPE },
-        },
-      },
-    ];
-    for (const field of fields) {
-      for (const data of initial[field]) {
-        tx.push({
-          Put: {
-            TableName,
-            Item: { ...key(GUEST_SCOPE, field + "#" + data.id), data, field },
-          },
-        });
-      }
-    }
-    try {
-      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
-    } catch (e: any) {
-      if (e?.name !== "TransactionCanceledException") throw e;
+      });
     }
   }
+  try {
+    await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
+  } catch (e: any) {
+    if (e?.name !== "TransactionCanceledException") throw e;
+  }
+}
+
+async function ensureDemoUserRecord(
+  role: Role,
+  username: string,
+): Promise<string[]> {
+  const existing = await ddb.send(
+    new GetCommand({
+      TableName,
+      Key: key(GUEST_SCOPE, "users#" + username),
+      ConsistentRead: true,
+    }),
+  );
+  if (existing.Item?.data) {
+    const existingSites = Array.isArray(existing.Item.data.siteIds)
+      ? (existing.Item.data.siteIds as string[])
+      : [];
+    return existingSites;
+  }
+  let siteIds: string[] = [];
+  if (role === "point_manager" || role === "shelter_staff") {
+    const expectedKind = role === "point_manager" ? "point" : "shelter";
+    const board = await db.read(GUEST_SCOPE);
+    const preferred =
+      role === "point_manager" ? ["0", "2"] : ["3", "6"];
+    const matching = board.sites.filter(
+      (x) => x.kind === expectedKind && x.status === "active",
+    );
+    const chosen = matching
+      .filter((x) => preferred.includes(x.id))
+      .map((x) => x.id);
+    siteIds = chosen.length ? chosen : matching.slice(0, 2).map((x) => x.id);
+  }
+  const now = Date.now();
+  const displayName =
+    "Demo " +
+    role
+      .split("_")
+      .map((p) => p[0].toUpperCase() + p.slice(1))
+      .join(" ");
+  try {
+    await ddb.send(
+      new PutCommand({
+        TableName,
+        Item: {
+          ...key(GUEST_SCOPE, "users#" + username),
+          field: "users",
+          data: {
+            scope: GUEST_SCOPE,
+            id: username,
+            role,
+            status: "active",
+            siteIds,
+            email: `${username}@blanketrun.local`,
+            displayName,
+            createdAt: now,
+            updatedAt: now,
+            history: [],
+          },
+        },
+        ConditionExpression: "attribute_not_exists(pk)",
+      }),
+    );
+  } catch (e: any) {
+    if (e?.name !== "ConditionalCheckFailedException") throw e;
+  }
+  if (role === "volunteer") {
+    try {
+      await ddb.send(
+        new PutCommand({
+          TableName,
+          Item: {
+            ...key(GUEST_SCOPE, "profiles#" + username),
+            field: "profiles",
+            data: {
+              id: username,
+              vehicle: "Car",
+              displayName,
+              updatedAt: now,
+            },
+          },
+          ConditionExpression: "attribute_not_exists(pk)",
+        }),
+      );
+    } catch (e: any) {
+      if (e?.name !== "ConditionalCheckFailedException") throw e;
+    }
+  }
+  return siteIds;
+}
+
+async function guestSession() {
+  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID) {
+    throw new Problem("Guest demo disabled", 403);
+  }
+  const password = await getOrCreateConfigPassword("guest");
+  await seedGuestBoardIfMissing();
   return ensureGuestIdentity(cognito, {
     userPoolId: env.USER_POOL,
     clientId: env.CLIENT_ID,
     password,
     guestScope: GUEST_SCOPE,
+  });
+}
+
+async function demoSession(raw: Record<string, unknown>) {
+  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID) {
+    throw new Problem("Judge demo disabled", 403);
+  }
+  const role = String(raw.role ?? "") as Role;
+  if (!(roles as readonly string[]).includes(role)) {
+    throw new Problem("Invalid demo role", 422);
+  }
+  const username = DEMO_USERS[role];
+  const password = await getOrCreateConfigPassword("demo#" + role);
+  await seedGuestBoardIfMissing();
+  const siteIds = await ensureDemoUserRecord(role, username);
+  return ensureDemoIdentity(cognito, {
+    userPoolId: env.USER_POOL,
+    clientId: env.CLIENT_ID,
+    password,
+    guestScope: GUEST_SCOPE,
+    role,
+    siteIds,
   });
 }
 
@@ -672,6 +795,10 @@ export async function handler(event: any) {
     if (path === "/api/guest" && method === "POST") {
       return reply(200, await guestSession());
     }
+    if (path === "/api/demo" && method === "POST") {
+      const demoBody = parseJsonBody(event.body) ?? {};
+      return reply(200, await demoSession(demoBody));
+    }
     if (path === "/api/signup" && method === "POST") {
       const signupBody = parseJsonBody(event.body, Boolean(event.isBase64Encoded)) ?? {};
       const out = await publicVolunteerSignup(cognito, {
@@ -760,7 +887,7 @@ export async function handler(event: any) {
       if (!env.USER_POOL) throw new Problem("User pool unavailable", 500);
       const token = String(body.token || "");
       const username = validateUsername(String(body.username || ""));
-      if (username.toLowerCase() === GUEST_USER) {
+      if (isReservedUsername(username)) {
         throw new Problem("That username is reserved", 422);
       }
       const password = String(body.password || "");

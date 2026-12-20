@@ -249,6 +249,24 @@ export async function guestLogin(): Promise<void> {
   token = String(data.idToken);
 }
 
+export async function demoLogin(role: Role): Promise<void> {
+  if (local || !url) {
+    throw makeApiError(undefined, "Judge demo is only available in cloud mode");
+  }
+  const res = await fetch(url + "/api/demo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await parseJsonResponse(res);
+  if (!res.ok || !data.idToken) {
+    throw makeApiError(res.status, data.message || "Judge demo unavailable");
+  }
+  sessionStorage.guestToken = String(data.idToken);
+  token = String(data.idToken);
+}
+
 export async function signup(payload: {
   username: string;
   email: string;

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, KeyRound, Languages, Snowflake, UserPlus } from "lucide-react";
 import {
   acceptInvitationApi,
+  demoLogin,
   guestLogin,
   local,
   localUsers,
@@ -11,6 +12,7 @@ import {
   signup,
   type InvitationPreview,
 } from "../api";
+import type { Role } from "../../packages/shared";
 import { useI18n } from "../i18n/context";
 import {
   PasswordChecklist,
@@ -21,6 +23,7 @@ import {
   values,
 } from "./Shared";
 import { InviteAuthSection } from "./InviteAuthSection";
+import { JudgeDemoSection } from "./JudgeDemoSection";
 import { ThemeToggleButton } from "./ui/ThemeToggle";
 import { useTheme } from "./ui/useTheme";
 
@@ -184,6 +187,21 @@ export function AuthView({
     }
   }
 
+  async function handleDemoRole(role: Role) {
+    if (busy || local) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await demoLogin(role);
+      onAuthenticated();
+    } catch (err: any) {
+      setError(err.message || t("Judge demo unavailable", "जज डेमो उपलब्ध नहीं है"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const guestDemoEnabled = !local && import.meta.env.VITE_GUEST_DEMO_ENABLED === "true";
 
   const signupDisabledTitle = !publicSignupEnabled
@@ -313,6 +331,7 @@ export function AuthView({
               {busy ? t("Please wait...", "कृपया प्रतीक्षा करें...") : t("Try Guest Demo", "अतिथि डेमो आज़माएं")} <ArrowRight />
             </button>
             <small style={{ textAlign: "center" }}>{t("Volunteer sandbox with seeded Delhi data.", "दिल्ली के नमूना डेटा के साथ स्वयंसेवक डेमो।")}</small>
+            <JudgeDemoSection busy={busy} onSelectRole={handleDemoRole} />
           </div>
         )}
       </div>

@@ -459,7 +459,6 @@ Resources:
 
   App:
     Type: AWS::Serverless::Function
-    DependsOn: AppLogGroup
     Metadata:
       com.aws.cloudformation.Context:
         why: Single bundled Lambda serving HTTP, WebSocket, DynamoDB stream, SQS, and EventBridge timers; stream/SQS use partial batch failures while HTTP is synchronous
@@ -550,6 +549,14 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
+        Demo:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/demo
+            Method: POST
+            Auth:
+              Authorizer: NONE
         Signup:
           Type: HttpApi
           Properties:
@@ -574,6 +581,12 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
+        ApiSocket:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /api/socket
+            Method: GET
         ApiGet:
           Type: HttpApi
           Properties:

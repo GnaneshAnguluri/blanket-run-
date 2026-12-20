@@ -20,6 +20,18 @@ export const GUEST_ORG = "demo";
 export const GUEST_CITY = "south_delhi";
 export const GUEST_SCOPE = `${GUEST_ORG}#${GUEST_CITY}`;
 export const GUEST_USER = "guest_demo";
+export const DEMO_USERS: Record<Role, string> = {
+  volunteer: "demo_volunteer",
+  shelter_staff: "demo_shelter_staff",
+  point_manager: "demo_point_manager",
+  coordinator: "demo_coordinator",
+  admin: "demo_admin",
+};
+
+export function isReservedUsername(username: string): boolean {
+  const lower = String(username ?? "").trim().toLowerCase();
+  return lower === GUEST_USER || lower.startsWith("demo_");
+}
 
 const USERNAME_RE = /^[a-zA-Z0-9._-]{3,32}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -300,19 +312,36 @@ export interface EnsureGuestIdentityParams {
   guestScope?: string;
 }
 
-export async function ensureGuestIdentity(
+export interface EnsureDemoIdentityParams extends EnsureGuestIdentityParams {
+  role: Role;
+  siteIds?: string[];
+}
+
+async function ensureRoleIdentity(
   client: SendClient,
-  params: EnsureGuestIdentityParams,
-): Promise<{ idToken: string }> {
-  const { orgId, cityCode } = parseScope(params.guestScope ?? GUEST_SCOPE);
+  params: {
+    userPoolId: string;
+    clientId: string;
+    password: string;
+    guestScope: string;
+    username: string;
+    email: string;
+    role: Role;
+    siteIds?: string[];
+  },
+): Promise<{ idToken: string; accessToken?: string; refreshToken?: string }> {
+  const { orgId, cityCode } = parseScope(params.guestScope);
   validatePasswordStrength(params.password);
+  if (!ROLE_SET.has(params.role)) {
+    throw new Problem("Invalid demo role", 422);
+  }
 
   let needsConvergence = false;
   try {
     await client.send(
       new AdminGetUserCommand({
         UserPoolId: params.userPoolId,
-        Username: GUEST_USER,
+        Username: params.username,
       }),
     );
     needsConvergence = true;
@@ -321,12 +350,13 @@ export async function ensureGuestIdentity(
     try {
       await createCognitoUserSafely(client, {
         userPoolId: params.userPoolId,
-        username: GUEST_USER,
-        email: "guest-demo@blanketrun.local",
+        username: params.username,
+        email: params.email,
         password: params.password,
         orgId,
         cityCode,
-        role: "volunteer",
+        role: params.role,
+        siteIds: params.siteIds,
         emailVerified: true,
       });
     } catch (createErr: any) {
@@ -342,7 +372,7 @@ export async function ensureGuestIdentity(
     await client.send(
       new AdminSetUserPasswordCommand({
         UserPoolId: params.userPoolId,
-        Username: GUEST_USER,
+        Username: params.username,
         Password: params.password,
         Permanent: true,
       }),
@@ -350,35 +380,35 @@ export async function ensureGuestIdentity(
     const existingGroups = await listUserGroups(
       client,
       params.userPoolId,
-      GUEST_USER,
+      params.username,
     );
-    let removedPrivileged = false;
+    let removedOther = false;
     for (const group of existingGroups) {
-      if (ROLE_SET.has(group) && group !== "volunteer") {
+      if (ROLE_SET.has(group) && group !== params.role) {
         await client.send(
           new AdminRemoveUserFromGroupCommand({
             UserPoolId: params.userPoolId,
-            Username: GUEST_USER,
+            Username: params.username,
             GroupName: group,
           }),
         );
-        removedPrivileged = true;
+        removedOther = true;
       }
     }
-    if (!existingGroups.includes("volunteer")) {
+    if (!existingGroups.includes(params.role)) {
       await client.send(
         new AdminAddUserToGroupCommand({
           UserPoolId: params.userPoolId,
-          Username: GUEST_USER,
-          GroupName: "volunteer",
+          Username: params.username,
+          GroupName: params.role,
         }),
       );
     }
-    if (removedPrivileged) {
+    if (removedOther) {
       await client.send(
         new AdminUserGlobalSignOutCommand({
           UserPoolId: params.userPoolId,
-          Username: GUEST_USER,
+          Username: params.username,
         }),
       );
     }
@@ -390,16 +420,72 @@ export async function ensureGuestIdentity(
       ClientId: params.clientId,
       AuthFlow: "ADMIN_USER_PASSWORD_AUTH",
       AuthParameters: {
-        USERNAME: GUEST_USER,
+        USERNAME: params.username,
         PASSWORD: params.password,
       },
     }),
   );
   const idToken = auth?.AuthenticationResult?.IdToken;
   if (typeof idToken !== "string" || !idToken) {
-    throw new Problem("Could not start guest session", 500);
+    throw new Problem("Could not start demo session", 500);
   }
-  return { idToken };
+  const accessToken =
+    typeof auth?.AuthenticationResult?.AccessToken === "string"
+      ? auth.AuthenticationResult.AccessToken
+      : undefined;
+  const refreshToken =
+    typeof auth?.AuthenticationResult?.RefreshToken === "string"
+      ? auth.AuthenticationResult.RefreshToken
+      : undefined;
+  return {
+    idToken,
+    ...(accessToken ? { accessToken } : {}),
+    ...(refreshToken ? { refreshToken } : {}),
+  };
+}
+
+export async function ensureGuestIdentity(
+  client: SendClient,
+  params: EnsureGuestIdentityParams,
+): Promise<{ idToken: string; accessToken?: string; refreshToken?: string }> {
+  return ensureRoleIdentity(client, {
+    userPoolId: params.userPoolId,
+    clientId: params.clientId,
+    password: params.password,
+    guestScope: params.guestScope ?? GUEST_SCOPE,
+    username: GUEST_USER,
+    email: "guest-demo@blanketrun.local",
+    role: "volunteer",
+  });
+}
+
+export async function ensureDemoIdentity(
+  client: SendClient,
+  params: EnsureDemoIdentityParams,
+): Promise<{
+  idToken: string;
+  accessToken?: string;
+  refreshToken?: string;
+  role: Role;
+  username: string;
+  scope: string;
+}> {
+  if (!ROLE_SET.has(params.role)) {
+    throw new Problem("Invalid demo role", 422);
+  }
+  const username = DEMO_USERS[params.role];
+  const scope = params.guestScope ?? GUEST_SCOPE;
+  const tokens = await ensureRoleIdentity(client, {
+    userPoolId: params.userPoolId,
+    clientId: params.clientId,
+    password: params.password,
+    guestScope: scope,
+    username,
+    email: `${username}@blanketrun.local`,
+    role: params.role,
+    siteIds: params.siteIds,
+  });
+  return { ...tokens, role: params.role, username, scope };
 }
 
 export interface PublicVolunteerSignupParams {
@@ -425,7 +511,7 @@ export async function publicVolunteerSignup(
 
   // Strictly ignore any client-supplied role, orgId, cityCode, siteIds, or emailVerified.
   const username = validateUsername(String(input.username ?? ""));
-  if (username.toLowerCase() === GUEST_USER) {
+  if (isReservedUsername(username)) {
     throw new Problem("That username is reserved", 422);
   }
   const email = String(input.email ?? "");
