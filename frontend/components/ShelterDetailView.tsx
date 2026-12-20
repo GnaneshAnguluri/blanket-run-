@@ -104,7 +104,7 @@ export function ShelterDetailView({
               Post request
             </button>
             {canPlanSupply && (
-              <button type="button" className="sm" onClick={() => onNavigate("analytics")}>
+              <button type="button" className="sm" onClick={() => onNavigate("distribution")}>
                 Prepare supply proposal
               </button>
             )}
@@ -201,7 +201,7 @@ export function ShelterDetailView({
         ) : (
           <EmptyState
             title="Weather details unavailable"
-            description="Open the Weather page or refresh forecasts to load shelter-specific Open-Meteo data."
+            description="Open the Weather page to update shelter-specific Open-Meteo forecasts."
             action={<button type="button" onClick={() => onNavigate("weather")}>Open Weather</button>}
           />
         )

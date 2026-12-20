@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { OrgWeatherSummary } from "../../../packages/weather-types";
 import { FreshnessBadge, RiskBadge, fmtClock, fmtDateShort, fmtTemp, fmtWind, riskSeverity } from "./WeatherBadge";
-import { NO_FORECAST_MESSAGE } from "../ui/labels";
+import { NO_FORECAST_MESSAGE, weatherStatusDescription } from "../ui/labels";
 import { DailyTempChart } from "./DailyTempChart";
 
 type TrendRow = {
@@ -42,14 +42,7 @@ export function CoordinatorWeatherView({
     [summary.shelters],
   );
 
-  const orgUsableBlankets = useMemo(
-    () =>
-      summary.shelters.reduce(
-        (max, v) => Math.max(max, v.recommendation.currentUsableStock ?? 0),
-        0,
-      ),
-    [summary.shelters],
-  );
+  const orgUsableBlankets = summary.stats.orgUsableBlanketStock;
   const totalShortage = summary.shelters.reduce((n, v) => n + v.recommendation.currentShortage, 0);
   const totalExtra = summary.shelters.reduce((n, v) => n + v.recommendation.suggestedAdditional, 0);
   const hasAnyForecast = summary.shelters.some((v) => !!v.weather.forecast);
@@ -95,7 +88,7 @@ export function CoordinatorWeatherView({
         <h2>Coordinator cold-risk &amp; Blanket plan <span className="count-pill">{sorted.length} {sorted.length === 1 ? "shelter" : "shelters"}</span></h2>
         {isAdmin && onRefresh && (
           <button type="button" className="sm" disabled={refreshing} onClick={onRefresh}>
-            {refreshing ? "Refreshing..." : "Refresh forecasts"}
+            {refreshing ? "Updating forecast..." : "Update forecasts"}
           </button>
         )}
       </div>
@@ -154,9 +147,8 @@ export function CoordinatorWeatherView({
               <thead>
                 <tr>
                   <th>Shelter</th>
-                  <th>Freshness</th>
-                  <th>Provider status</th>
-                  <th>Last success</th>
+                  <th>Status</th>
+                  <th>Last updated</th>
                   <th>Details</th>
                 </tr>
               </thead>
@@ -165,13 +157,14 @@ export function CoordinatorWeatherView({
                   <tr key={`dq-${v.siteId}`}>
                     <td><b>{v.siteName}</b><small>{v.ward}</small></td>
                     <td><FreshnessBadge freshness={v.weather.freshness} /></td>
-                    <td><small>{v.weather.providerStatus.replace(/_/g, " ")}</small></td>
                     <td><small>{fmtClock(v.weather.lastSuccessAt)}</small></td>
                     <td>
                       <small>
-                        {v.weather.providerStatus === "missing_coords"
-                          ? "Missing coordinates — update site location"
-                          : v.weather.lastError || "Awaiting forecast"}
+                        {weatherStatusDescription(
+                          v.weather.freshness,
+                          v.weather.providerStatus,
+                        )}
+                        {v.weather.lastError ? ` ${v.weather.lastError}` : ""}
                       </small>
                     </td>
                   </tr>

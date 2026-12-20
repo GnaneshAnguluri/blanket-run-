@@ -68,7 +68,7 @@ export function ShelterWeatherPanel({
             </span>
             {isAdmin && onRefresh && weather.providerStatus !== "missing_coords" && (
               <button type="button" className="primary sm" disabled={refreshing} onClick={onRefresh}>
-                {refreshing ? "Refreshing..." : "Refresh now"}
+                {refreshing ? "Updating forecast..." : "Update forecast"}
               </button>
             )}
           </div>

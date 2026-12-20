@@ -150,7 +150,7 @@ export function DashboardView({
         s={s}
         weatherSummary={weatherSummary}
         onSelectShelter={setSelectedShelterId}
-        onPlanSupply={() => onNavigate("analytics")}
+        onPlanSupply={() => onNavigate("distribution")}
         onViewWeather={() => onNavigate("weather")}
       />
 

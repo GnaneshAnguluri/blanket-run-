@@ -12,7 +12,10 @@ import {
   type WeatherMetricsSnapshot,
 } from "../../../packages/weather-types.ts";
 import { Problem } from "../domain.ts";
-import { calculateShelterBlanketDemand } from "./demand.ts";
+import {
+  calculateShelterBlanketDemand,
+  computeOrgUsableBlanketStock,
+} from "./demand.ts";
 import { deriveActiveWeatherAlerts } from "./alerts.ts";
 import { computeFreshness, type WeatherStore } from "./persistence.ts";
 import { assessShelterColdRisk } from "./risk.ts";
@@ -208,6 +211,7 @@ export async function buildOrgWeatherSummary(
     criticalCount: 0,
     highCount: 0,
     lastRefreshAt: null as number | null,
+    orgUsableBlanketStock: computeOrgUsableBlanketStock(s),
   };
   for (const v of views) {
     stats[v.weather.freshness] += 1;

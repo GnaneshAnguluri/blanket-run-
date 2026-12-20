@@ -7,7 +7,7 @@ import {
 } from "../../../packages/weather-types";
 import { updateWeatherConfig } from "../../api";
 import { FreshnessBadge, fmtClock, fmtCoord } from "./WeatherBadge";
-import { formatRefreshSummary } from "../ui/labels";
+import { formatRefreshSummary, weatherStatusDescription } from "../ui/labels";
 
 type Draft = {
   forecastDays: string;
@@ -195,12 +195,12 @@ export function AdminWeatherPanel({
             <thead>
               <tr>
                 <th>Shelter</th>
-                <th>Status</th>
-                <th>Grid coord</th>
+                <th>Forecast status</th>
+                <th>Status details</th>
+                <th>Grid location</th>
                 <th>Timezone</th>
-                <th>Last success</th>
-                <th>Failures</th>
-                <th>Last error</th>
+                <th>Last updated</th>
+                <th>Failed attempts</th>
               </tr>
             </thead>
             <tbody>
@@ -208,11 +208,19 @@ export function AdminWeatherPanel({
                 <tr key={v.siteId}>
                   <td><b>{v.siteName}</b><small>{v.ward}</small></td>
                   <td><FreshnessBadge freshness={v.weather.freshness} /></td>
+                  <td>
+                    <small>
+                      {weatherStatusDescription(
+                        v.weather.freshness,
+                        v.weather.providerStatus,
+                      )}
+                      {v.weather.lastError ? ` ${v.weather.lastError}` : ""}
+                    </small>
+                  </td>
                   <td>{fmtCoord(v.weather.gridLocation)}</td>
                   <td>{v.weather.timezone || "--"}</td>
                   <td>{fmtClock(v.weather.lastSuccessAt)}</td>
                   <td>{v.weather.consecutiveFailures}</td>
-                  <td>{v.weather.lastError || "--"}</td>
                 </tr>
               ))}
               {summary.shelters.length === 0 && (

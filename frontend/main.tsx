@@ -14,6 +14,7 @@ import {
   ScrollText,
   ShieldAlert,
   Snowflake,
+  Truck,
   UserCircle2,
   Users,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import { AuthView } from "./components/AuthView";
 import { AuditView, SitesView, UsersView } from "./components/AdminViews";
 import { DashboardView } from "./components/DashboardView";
 import { AnalyticsView, IntakeView, SheltersView } from "./components/OperationsViews";
+import { DistributionPlanner } from "./components/DistributionPlanner";
 import { LabView, ProfileView, RouteView } from "./components/VolunteerViews";
 import { WeatherPage } from "./components/weather/WeatherPage";
 import { AppShell, type NavRouteDef } from "./components/ui/AppShell";
@@ -33,7 +35,7 @@ import "./style.css";
 
 type RouteKey =
   | "overview" | "intake" | "route" | "shelters"
-  | "analytics" | "weather" | "sites" | "users"
+  | "distribution" | "analytics" | "weather" | "sites" | "users"
   | "audit" | "verify" | "profile";
 
 const ROUTES: readonly (NavRouteDef & { key: RouteKey })[] = [
@@ -42,6 +44,7 @@ const ROUTES: readonly (NavRouteDef & { key: RouteKey })[] = [
   { key: "route", path: "/route", label: "My route", hi: "मेरा मार्ग", group: "ops", icon: Route },
   { key: "shelters", path: "/shelter", label: "Shelters", hi: "आश्रय", group: "ops", icon: House },
   { key: "weather", path: "/weather", label: "Weather", hi: "मौसम", group: "planning", icon: CloudSnow },
+  { key: "distribution", path: "/distribution", label: "Distribution", hi: "वितरण", group: "planning", icon: Truck },
   { key: "analytics", path: "/analytics", label: "Analytics", hi: "विश्लेषण", group: "planning", icon: ChartColumn },
   { key: "sites", path: "/sites", label: "Sites", hi: "स्थल", group: "admin", icon: Building2 },
   { key: "users", path: "/users", label: "Users", hi: "उपयोगकर्ता", group: "admin", icon: Users },
@@ -130,7 +133,7 @@ function App() {
 
   const allowed: Record<RouteKey, boolean> = {
     overview: true, intake: isManager, route: isRunner, shelters: isStaff,
-    analytics: isPrivileged, weather: isManager || isStaff, sites: isPrivileged,
+    distribution: isPrivileged, analytics: isPrivileged, weather: isManager || isStaff, sites: isPrivileged,
     users: isPrivileged, audit: isAdmin, verify: local && isAdmin, profile: true,
   };
 
@@ -139,6 +142,7 @@ function App() {
     intake: "Donation intake",
     route: t("My route", "मेरा मार्ग"),
     shelters: t("Shelter needs", "आश्रय की ज़रूरतें"),
+    distribution: t("Distribution planner", "वितरण योजना"),
     analytics: "Relief coverage",
     weather: t("Weather intelligence", "मौसम जानकारी"),
     sites: "Site management",
@@ -212,6 +216,7 @@ function App() {
           {routeKey === "intake" && <IntakeView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
           {routeKey === "route" && <RouteView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
           {routeKey === "shelters" && <SheltersView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
+          {routeKey === "distribution" && <DistributionPlanner s={s} />}
           {routeKey === "analytics" && <AnalyticsView s={s} />}
           {routeKey === "weather" && <WeatherPage person={p} />}
           {routeKey === "sites" && <SitesView s={s} person={p} busy={session.busy} submit={session.submit} />}
