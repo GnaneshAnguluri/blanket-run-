@@ -11,6 +11,7 @@ import {
 } from "../../packages/shared";
 import type { ShelterWeatherView } from "../../packages/weather-types";
 import { StatusBadge } from "./Shared";
+import { weatherStatusLabel } from "./ui/labels";
 import { fmtClock, fmtTemp } from "./weather/WeatherBadge";
 
 export type ShelterPriorityData = {
@@ -108,10 +109,10 @@ export function ShelterPriorityCard({
 
   const shortageLabel =
     data.shortage >= 20
-      ? "Severe"
+      ? "Severe shortage"
       : data.shortage > 0
-        ? "Open gap"
-        : "Covered";
+        ? "Shortage open"
+        : "No shortage";
   const shortageTone =
     data.shortage >= 20
       ? "Critical"
@@ -137,7 +138,12 @@ export function ShelterPriorityCard({
         </div>
         <div className="row">
           <StatusBadge label={badgeLabel} />
-          {freshness !== "fresh" && <StatusBadge label={freshness} />}
+          {freshness !== "fresh" && (
+            <StatusBadge
+              label={weatherStatusLabel(freshness)}
+              tone={freshness === "invalid" ? "Critical" : "Elevated"}
+            />
+          )}
         </div>
       </div>
 
@@ -152,12 +158,12 @@ export function ShelterPriorityCard({
           <b className="tabular">{data.totalDemand}</b>
           <small>
             {data.forecastExtra > 0
-              ? `${data.approvedDemand} req + ${data.forecastExtra} wx`
+              ? `${data.approvedDemand} approved + ${data.forecastExtra} forecast`
               : "Approved requests"}
           </small>
         </div>
         <div>
-          <small>Delivered stock</small>
+          <small>Delivered / received stock</small>
           <b className="tabular">{data.delivered}</b>
           <small>At this shelter</small>
         </div>
@@ -202,7 +208,7 @@ export function ShelterPriorityCard({
         <div className="between">
           <small>Occupancy data</small>
           <StatusBadge
-            label={sh.occupancy != null ? "Configured" : "Missing"}
+            label={sh.occupancy != null ? "Recorded" : "Not recorded"}
             tone={sh.occupancy != null ? "Normal" : "Elevated"}
           />
         </div>
@@ -225,7 +231,7 @@ export function ShelterPriorityCard({
         </button>
         {onPlanSupply && (
           <button type="button" className="sm" onClick={onPlanSupply}>
-            Plan supply
+            Prepare supply proposal
           </button>
         )}
         {onViewWeather && (

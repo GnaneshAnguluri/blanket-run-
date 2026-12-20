@@ -106,8 +106,8 @@ export function ShelterPriorityQueue({
               ["all", "All"],
               ["critical", "Critical"],
               ["high", "High"],
-              ["shortage", "Shortage"],
-              ["stale", "Data gaps"],
+              ["shortage", "Outstanding shortage"],
+              ["stale", "Missing or outdated data"],
             ] as const
           ).map(([k, lbl]) => (
             <button

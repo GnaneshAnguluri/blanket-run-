@@ -7,6 +7,7 @@ import {
 } from "../../../packages/weather-types";
 import { updateWeatherConfig } from "../../api";
 import { FreshnessBadge, fmtClock, fmtCoord } from "./WeatherBadge";
+import { formatRefreshSummary } from "../ui/labels";
 
 type Draft = {
   forecastDays: string;
@@ -133,7 +134,7 @@ export function AdminWeatherPanel({
       <div className="between">
         <div>
           <h2>Admin weather coverage & health</h2>
-          <small>Last refresh: {fmtClock(stats.lastRefreshAt)}</small>
+          <small>Last successful update: {fmtClock(stats.lastRefreshAt)}</small>
         </div>
         <button
           type="button"
@@ -141,21 +142,18 @@ export function AdminWeatherPanel({
           disabled={refreshing}
           onClick={onRefresh}
         >
-          {refreshing ? "Refreshing..." : "Refresh forecasts"}
+          {refreshing ? "Updating..." : "Update forecasts"}
         </button>
       </div>
 
       {refreshResult && (
         <div className="notice">
-          Refresh done: {refreshResult.fetched} fetched, {refreshResult.cacheHits}{" "}
-          cache hits, {refreshResult.dedupSaved} dedup saved,{" "}
-          {refreshResult.skipped} skipped, {refreshResult.failed} failed,{" "}
-          {refreshResult.missingCoords} missing coords.
+          {formatRefreshSummary(refreshResult)}
         </div>
       )}
 
       <div>
-        <span className="wx-section-label">Org coverage</span>
+        <span className="wx-section-label">Organization forecast coverage</span>
         <div className="wx-kpis">
           <div className="wx-kpi"><small>Total</small><strong>{stats.total}</strong></div>
           <div className="wx-kpi wx-kpi-ok"><small>Updated</small><strong>{stats.fresh}</strong></div>

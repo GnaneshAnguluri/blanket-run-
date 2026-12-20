@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { ArrowLeft, MapPin } from "lucide-react";
 import {
+  type PrincipalRole,
   type State,
   clean,
   demand,
@@ -34,17 +35,21 @@ const DETAIL_TABS: ReadonlyArray<[DetailTab, string]> = [
 
 export function ShelterDetailView({
   s,
+  role,
   siteId,
   weatherView,
   onBack,
   onNavigate,
 }: {
   s: State;
+  role?: PrincipalRole;
   siteId: string;
   weatherView?: ShelterWeatherView;
   onBack: () => void;
   onNavigate: (key: string) => void;
 }) {
+  const canPlanSupply = role === "admin" || role === "coordinator";
+  const canEditSite = role === "admin" || role === "coordinator";
   const [tab, setTab] = useState<DetailTab>("overview");
   const sh = s.sites.find((x) => x.id === siteId);
   if (!sh) {
@@ -98,12 +103,16 @@ export function ShelterDetailView({
             <button type="button" className="sm" onClick={() => onNavigate("shelters")}>
               Post request
             </button>
-            <button type="button" className="sm" onClick={() => onNavigate("analytics")}>
-              Plan transfer
-            </button>
-            <button type="button" className="sm" onClick={() => onNavigate("sites")}>
-              Edit occupancy / info
-            </button>
+            {canPlanSupply && (
+              <button type="button" className="sm" onClick={() => onNavigate("analytics")}>
+                Prepare supply proposal
+              </button>
+            )}
+            {canEditSite && (
+              <button type="button" className="sm" onClick={() => onNavigate("sites")}>
+                Update shelter information
+              </button>
+            )}
           </div>
         </div>
 
@@ -124,7 +133,7 @@ export function ShelterDetailView({
             <span className="metric-head">Occupancy</span>
             <div className="metric-value">
               <strong className="tabular">{sh.occupancy != null ? sh.occupancy : "—"}</strong>
-              <small>{sh.occupancy != null ? "configured" : "not set"}</small>
+              <small>{sh.occupancy != null ? "recorded" : "not recorded"}</small>
             </div>
           </div>
           <div className="metric-card">
@@ -160,11 +169,11 @@ export function ShelterDetailView({
             <h3>Demand &amp; coverage summary</h3>
             <div className="meta-grid">
               <div><small>Estimated demand</small><b>{data.totalDemand}</b></div>
-              <div><small>Delivered stock</small><b>{data.delivered}</b></div>
-              <div><small>Reserved</small><b>{data.reserved}</b></div>
-              <div><small>Incoming</small><b>{data.incoming}</b></div>
+              <div><small>Delivered / received stock</small><b>{data.delivered}</b></div>
+              <div><small>Reserved stock</small><b>{data.reserved}</b></div>
+              <div><small>In transit / incoming</small><b>{data.incoming}</b></div>
               <div><small>Active runs</small><b>{data.activeRunCount}</b></div>
-              <div><small>Coverage</small><b>{data.coveragePct != null ? `${data.coveragePct}%` : "—"}</b></div>
+              <div><small>Supply coverage</small><b>{data.coveragePct != null ? `${data.coveragePct}%` : "—"}</b></div>
             </div>
           </article>
           <article className="stack-sm">
@@ -261,40 +270,48 @@ export function ShelterDetailView({
 
       {tab === "distribution" && (
         <article>
-          <h3>Collection-point supply sources (proposal only)</h3>
+          <h3>Nearby collection-point stock</h3>
           <div className="table-wrap mt-12">
             <table>
               <thead>
-                <tr><th>Collection point</th><th>Ward</th><th>Distance</th><th>Unallocated stock</th></tr>
+                <tr><th>Collection point</th><th>Ward</th><th>Distance</th><th>Available stock</th><th>Items</th></tr>
               </thead>
               <tbody>
-                {nearbyPoints.map(({ pt, totalFree, dist }) => (
-                  <tr key={pt.id}>
-                    <td><b>{pt.name}</b></td>
-                    <td>{pt.ward}</td>
-                    <td className="tabular">{dist !== null ? `${dist.toFixed(1)} km` : "Unavailable"}</td>
-                    <td className="tabular">{totalFree} clean items</td>
-                  </tr>
-                ))}
+                {nearbyPoints.map(({ pt, lots, totalFree, dist }) => {
+                  const byItem = new Map<string, number>();
+                  for (const l of lots) byItem.set(l.item, (byItem.get(l.item) ?? 0) + stock(s, l).left);
+                  const breakdown = [...byItem.entries()].map(([k, v]) => `${v} ${k}`).join(", ");
+                  return (
+                    <tr key={pt.id}>
+                      <td><b>{pt.name}</b></td>
+                      <td>{pt.ward}</td>
+                      <td className="tabular">{dist !== null ? `${dist.toFixed(1)} km` : "Unavailable"}</td>
+                      <td className="tabular">{totalFree}</td>
+                      <td><small>{breakdown || "None"}</small></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          <small className="mt-8">No inventory is reserved from this view. Use My route or Relief distribution planner to act.</small>
+          <small className="mt-8">Stock shown is unallocated hub inventory and is not reserved for this shelter.</small>
         </article>
       )}
 
       {tab === "occupancy" && (
         <article className="stack-sm">
-          <h3>Occupancy &amp; shelter metadata</h3>
+          <h3>Occupancy &amp; shelter information</h3>
           <div className="meta-grid">
-            <div><small>Occupancy</small><b>{sh.occupancy != null ? sh.occupancy : "Not set"}</b></div>
+            <div><small>Occupancy</small><b>{sh.occupancy != null ? sh.occupancy : "Not recorded"}</b></div>
             <div><small>Coordinates</small><b className="tabular">{Number.isFinite(sh.lat) && Number.isFinite(sh.lng) ? `${sh.lat.toFixed(4)}, ${sh.lng.toFixed(4)}` : "Missing"}</b></div>
             <div><small>Address</small><b>{sh.address || "Not provided"}</b></div>
             <div><small>Contact</small><b>{sh.contact || "Not provided"}</b></div>
           </div>
-          <button type="button" className="sm" style={{ alignSelf: "flex-start" }} onClick={() => onNavigate("sites")}>
-            Update in Site management
-          </button>
+          {canEditSite && (
+            <button type="button" className="sm" style={{ alignSelf: "flex-start" }} onClick={() => onNavigate("sites")}>
+              Update shelter information
+            </button>
+          )}
         </article>
       )}
 

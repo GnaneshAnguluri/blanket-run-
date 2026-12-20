@@ -20,6 +20,7 @@ import type { OrgWeatherSummary } from "../../packages/weather-types";
 import { fetchWeather } from "../api";
 import WinterMap from "../Map";
 import type { SubmitFn } from "./AdminViews";
+import { AdminDashboard } from "./AdminDashboard";
 import { DataQualityPanel } from "./DataQualityPanel";
 import {
   PointManagerDashboard,
@@ -72,6 +73,7 @@ export function DashboardView({
     return (
       <ShelterDetailView
         s={s}
+        role={role}
         siteId={selectedShelterId}
         weatherView={wxView}
         onBack={() => setSelectedShelterId(null)}
@@ -96,8 +98,17 @@ export function DashboardView({
   if (role === "volunteer" && person) {
     return <VolunteerDashboard s={s} person={person} onNavigate={onNavigate} />;
   }
+  if (role === "admin") {
+    return (
+      <AdminDashboard
+        s={s}
+        weatherSummary={weatherSummary}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
-  // Admin & Coordinator dashboard
+  // Coordinator operational dashboard
   const runs = s.claims.filter(active);
   const moving = runs.filter((c) => c.status !== "Reserved");
   const alerts = runs.filter((c) => c.surplus);
@@ -129,10 +140,10 @@ export function DashboardView({
       )}
 
       <div className="kpis">
-        <MetricSummary icon={Package} label="Available" value={available} sublabel="Clean hub items" tone="success" />
-        <MetricSummary icon={Shirt} label="Quarantined" value={held} sublabel="Awaiting wash" tone="warning" />
-        <MetricSummary icon={Truck} label="In transit" value={sum(moving, (c) => c.qty)} sublabel={plural(moving.length, "run")} tone="secondary" />
-        <MetricSummary icon={CheckCircle2} label="Delivered" value={delivered} sublabel="Verified items" tone="primary" />
+        <MetricSummary icon={Package} label="Available stock" value={available} sublabel="Clean hub inventory" tone="success" />
+        <MetricSummary icon={Shirt} label="Awaiting cleaning" value={held} sublabel="Requires washing" tone="warning" />
+        <MetricSummary icon={Truck} label="In transit" value={sum(moving, (c) => c.qty)} sublabel={plural(moving.length, "active run")} tone="secondary" />
+        <MetricSummary icon={CheckCircle2} label="Delivered stock" value={delivered} sublabel="Received and verified" tone="primary" />
       </div>
 
       <ShelterPriorityQueue
@@ -196,6 +207,7 @@ export function DashboardView({
         s={s}
         weatherSummary={weatherSummary}
         onNavigate={onNavigate}
+        role="coordinator"
       />
     </div>
   );

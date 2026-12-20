@@ -1,8 +1,9 @@
 import React, { useMemo } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { type State, active, isActiveLot } from "../../packages/shared";
+import { type PrincipalRole, type State, active, isActiveLot } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
 import { StatusBadge } from "./Shared";
+import { weatherStatusDescription } from "./ui/labels";
 
 type QualityIssue = {
   id: string;
@@ -21,11 +22,17 @@ export function DataQualityPanel({
   s,
   weatherSummary,
   onNavigate,
+  role,
 }: {
   s: State;
   weatherSummary: OrgWeatherSummary | null;
   onNavigate: (key: string) => void;
+  role?: PrincipalRole;
 }) {
+  const canOpenSites = role === "admin" || role === "coordinator";
+  const canOpenRoute = role === "admin" || role === "coordinator" || role === "volunteer";
+  const canOpenIntake = role === "admin" || role === "coordinator" || role === "point_manager";
+
   const issues = useMemo<QualityIssue[]>(() => {
     const out: QualityIssue[] = [];
     for (const st of s.sites) {
@@ -33,9 +40,9 @@ export function DataQualityPanel({
         out.push({
           id: `coords-${st.id}`,
           entity: st.name,
-          problem: "Missing or invalid coordinates",
+          problem: "Missing or invalid coordinates.",
           severity: "Critical",
-          actionLabel: "Fix in Sites",
+          actionLabel: canOpenSites ? "Update site" : "",
           route: "sites",
         });
       }
@@ -43,9 +50,9 @@ export function DataQualityPanel({
         out.push({
           id: `occ-${st.id}`,
           entity: st.name,
-          problem: "Occupancy not set",
+          problem: "Shelter occupancy has not been recorded.",
           severity: "High",
-          actionLabel: "Set occupancy",
+          actionLabel: canOpenSites ? "Record occupancy" : "",
           route: "sites",
         });
       }
@@ -56,7 +63,10 @@ export function DataQualityPanel({
         out.push({
           id: `wx-${v.siteId}`,
           entity: v.siteName,
-          problem: `Forecast ${v.weather.freshness} (${v.weather.providerStatus.replace(/_/g, " ")})`,
+          problem: weatherStatusDescription(
+            v.weather.freshness,
+            v.weather.providerStatus,
+          ),
           severity: v.weather.freshness === "invalid" ? "Critical" : "High",
           actionLabel: "Open Weather",
           route: "weather",
@@ -70,10 +80,10 @@ export function DataQualityPanel({
     if (washCount > 0) {
       out.push({
         id: "lots-wash",
-        entity: `${washCount} lot${washCount === 1 ? "" : "s"}`,
-        problem: "Quarantined stock awaiting wash",
+        entity: `${washCount} ${washCount === 1 ? "lot" : "lots"}`,
+        problem: "Stock awaiting cleaning before dispatch.",
         severity: "Normal",
-        actionLabel: "Review Intake",
+        actionLabel: canOpenIntake ? "Review Intake" : "",
         route: "intake",
       });
     }
@@ -82,16 +92,16 @@ export function DataQualityPanel({
     if (surplusClaims.length > 0) {
       out.push({
         id: "claims-surplus",
-        entity: `${surplusClaims.length} run${surplusClaims.length === 1 ? "" : "s"}`,
-        problem: "Surplus items require redirection",
+        entity: `${surplusClaims.length} ${surplusClaims.length === 1 ? "run" : "runs"}`,
+        problem: "Surplus items require redirection.",
         severity: "Critical",
-        actionLabel: "Open My route",
+        actionLabel: canOpenRoute ? "Open route" : "",
         route: "route",
       });
     }
 
     return out;
-  }, [s, weatherSummary]);
+  }, [s, weatherSummary, canOpenSites, canOpenRoute, canOpenIntake]);
 
   return (
     <article className="stack-sm">
@@ -116,13 +126,15 @@ export function DataQualityPanel({
                   <b>{item.entity}</b>
                   <StatusBadge label={item.severity} />
                 </div>
-                <button
-                  type="button"
-                  className="sm"
-                  onClick={() => onNavigate(item.route)}
-                >
-                  {item.actionLabel}
-                </button>
+                {item.actionLabel && (
+                  <button
+                    type="button"
+                    className="sm"
+                    onClick={() => onNavigate(item.route)}
+                  >
+                    {item.actionLabel}
+                  </button>
+                )}
               </div>
               <small>{item.problem}</small>
             </div>

@@ -39,10 +39,10 @@ export function PointManagerDashboard({
   return (
     <div className="stack">
       <div className="kpis">
-        <MetricSummary icon={Package} label="Usable stock" value={usable} sublabel="Clean unallocated" tone="success" />
-        <MetricSummary icon={Truck} label="Reserved" value={reserved} sublabel="Assigned to claims" tone="secondary" />
-        <MetricSummary icon={Shirt} label="Needs wash" value={needsWash} sublabel="Quarantined" tone="warning" />
-        <MetricSummary icon={CheckCircle2} label="Damaged" value={damaged} sublabel="Unusable" tone="critical" />
+        <MetricSummary icon={Package} label="Available stock" value={usable} sublabel="Unallocated clean stock" tone="success" />
+        <MetricSummary icon={Truck} label="Reserved stock" value={reserved} sublabel="Assigned to claims" tone="secondary" />
+        <MetricSummary icon={Shirt} label="Awaiting cleaning" value={needsWash} sublabel="Requires washing" tone="warning" />
+        <MetricSummary icon={CheckCircle2} label="Damaged stock" value={damaged} sublabel="Unusable" tone="critical" />
       </div>
 
       <article>
@@ -58,7 +58,7 @@ export function PointManagerDashboard({
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Collection point</th><th>Status</th><th>Clean stock</th><th>Needs wash</th></tr>
+                <tr><th>Collection point</th><th>Status</th><th>Available stock</th><th>Awaiting cleaning</th></tr>
               </thead>
               <tbody>
                 {points.map((pt) => {

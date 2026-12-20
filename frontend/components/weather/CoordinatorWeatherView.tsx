@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { OrgWeatherSummary } from "../../../packages/weather-types";
 import { FreshnessBadge, RiskBadge, fmtClock, fmtDateShort, fmtTemp, fmtWind, riskSeverity } from "./WeatherBadge";
+import { NO_FORECAST_MESSAGE } from "../ui/labels";
 import { DailyTempChart } from "./DailyTempChart";
 
 type TrendRow = {
@@ -41,7 +42,14 @@ export function CoordinatorWeatherView({
     [summary.shelters],
   );
 
-  const orgUsableBlankets = summary.shelters[0]?.recommendation.currentUsableStock ?? 0;
+  const orgUsableBlankets = useMemo(
+    () =>
+      summary.shelters.reduce(
+        (max, v) => Math.max(max, v.recommendation.currentUsableStock ?? 0),
+        0,
+      ),
+    [summary.shelters],
+  );
   const totalShortage = summary.shelters.reduce((n, v) => n + v.recommendation.currentShortage, 0);
   const totalExtra = summary.shelters.reduce((n, v) => n + v.recommendation.suggestedAdditional, 0);
   const hasAnyForecast = summary.shelters.some((v) => !!v.weather.forecast);
@@ -95,10 +103,10 @@ export function CoordinatorWeatherView({
       {!hasAnyForecast && (
         <div className="warning">
           <div className="between">
-            <span><b>No forecast fetched yet.</b> Run a refresh to pull live shelter forecasts from Open-Meteo.</span>
+            <span>{NO_FORECAST_MESSAGE}</span>
             {isAdmin && onRefresh && (
               <button type="button" className="primary sm" disabled={refreshing} onClick={onRefresh}>
-                {refreshing ? "Refreshing..." : "Refresh now"}
+                {refreshing ? "Updating..." : "Update forecasts"}
               </button>
             )}
           </div>
@@ -106,15 +114,15 @@ export function CoordinatorWeatherView({
       )}
 
       <div className="wx-kpis">
-        <div className="wx-kpi wx-kpi-ok"><small>Org-wide hub Blankets</small><strong>{orgUsableBlankets}</strong></div>
+        <div className="wx-kpi wx-kpi-ok"><small>Available hub blankets</small><strong>{orgUsableBlankets}</strong></div>
         <div className={`wx-kpi ${totalShortage > 0 ? "wx-kpi-crit" : ""}`}>
-          <small>Current Blanket shortage</small><strong>{totalShortage}</strong>
+          <small>Outstanding blanket shortage</small><strong>{totalShortage}</strong>
         </div>
         <div className={`wx-kpi ${totalExtra > 0 ? "wx-kpi-warn" : ""}`}>
-          <small>Forecast extra Blankets</small><strong>{totalExtra}</strong>
+          <small>Additional forecast demand</small><strong>{totalExtra}</strong>
         </div>
         <div className={`wx-kpi ${summary.stats.criticalCount > 0 ? "wx-kpi-crit" : ""}`}>
-          <small>Critical / High shelters</small>
+          <small>Critical / High risk shelters</small>
           <strong>{summary.stats.criticalCount} / {summary.stats.highCount}</strong>
         </div>
       </div>
@@ -184,11 +192,11 @@ export function CoordinatorWeatherView({
               <thead>
                 <tr>
                   <th>Shelter</th>
-                  <th>Risk</th>
-                  <th>Overnight</th>
-                  <th>Hrs</th>
+                  <th>Cold-risk level</th>
+                  <th>Overnight min</th>
+                  <th>Exposure</th>
                   <th>Shortage</th>
-                  <th>Extra</th>
+                  <th>Forecast demand</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -209,7 +217,7 @@ export function CoordinatorWeatherView({
                           <div className="row" style={{ flexWrap: "nowrap" }}>
                             <button type="button" className="sm" onClick={() => onSelectSite(v.siteId)}>Inspect</button>
                             <button type="button" className="sm ghost" onClick={() => setExpandedId(open ? null : v.siteId)}>
-                              {open ? "Hide" : "Why"}
+                              {open ? "Hide" : "Details"}
                             </button>
                           </div>
                         </td>

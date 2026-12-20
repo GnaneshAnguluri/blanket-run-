@@ -105,16 +105,13 @@ export function RiskBadge({ level }: { level: ColdRiskLevel }) {
   );
 }
 
+import { weatherStatusLabel } from "../ui/labels";
+
 export function FreshnessBadge({ freshness }: { freshness: WeatherFreshness }) {
   if (freshness === "fresh") return null;
-  const labels: Record<Exclude<WeatherFreshness, "fresh">, string> = {
-    stale: "Outdated",
-    unavailable: "Unavailable",
-    invalid: "Invalid",
-  };
   return (
     <span className={`wx-badge wx-fresh-${freshness}`}>
-      {labels[freshness] || freshness}
+      {weatherStatusLabel(freshness)}
     </span>
   );
 }

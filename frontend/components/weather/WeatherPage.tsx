@@ -6,6 +6,7 @@ import { AdminWeatherPanel } from "./AdminWeatherPanel";
 import { CoordinatorWeatherView } from "./CoordinatorWeatherView";
 import { ShelterWeatherPanel } from "./ShelterWeatherPanel";
 import { AttributionFooter, FreshnessBadge, RiskBadge, fmtTemp } from "./WeatherBadge";
+import { NO_FORECAST_MESSAGE } from "../ui/labels";
 import "./weather.css";
 
 export function WeatherPage({ person }: { person: Person }) {
@@ -112,7 +113,7 @@ export function WeatherPage({ person }: { person: Person }) {
               (v) =>
                 v.weather.freshness === "unavailable" &&
                 !v.weather.lastSuccessAt,
-            ) && <div className="warning">No forecast fetched yet.</div>}
+            ) && <div className="warning">{NO_FORECAST_MESSAGE}</div>}
           <div className="wx-cards">
             {summary.shelters.map((v) => (
               <div className="wx-block" key={v.siteId}>
