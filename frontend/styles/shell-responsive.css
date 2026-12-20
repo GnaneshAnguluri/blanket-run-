@@ -1,0 +1,114 @@
+/* Responsive sidebar drawer, topbar compaction, and mobile bottom navigation */
+
+.theme-toggle-btn {
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.theme-toggle-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.menu-btn {
+  display: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  place-items: center;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.drawer-backdrop {
+  display: none;
+}
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .app-sidebar {
+    transform: translateX(-100%);
+    width: var(--sidebar-width);
+  }
+  .app-sidebar.open {
+    transform: translateX(0);
+    box-shadow: var(--shadow-lg);
+  }
+  .sidebar-collapse-btn {
+    display: none;
+  }
+  .sidebar-close-btn {
+    display: grid;
+  }
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: var(--backdrop-bg);
+    z-index: 35;
+  }
+  .app-main,
+  .app-main.sidebar-collapsed {
+    margin-left: 0;
+  }
+  .menu-btn {
+    display: grid;
+  }
+  .app-topbar {
+    padding: 0 var(--space-4);
+  }
+  .app-content {
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+}
+
+@media (max-width: 640px) {
+  .wx-top-chip .wx-top-src,
+  .crumb-scope,
+  .topbar-role-badge {
+    display: none;
+  }
+  .app-content {
+    padding: var(--space-3) var(--space-3) calc(var(--bottom-nav-height) + var(--space-6));
+  }
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    position: fixed;
+    inset: auto 0 0 0;
+    height: var(--bottom-nav-height);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    z-index: 32;
+  }
+  .mobile-nav-btn {
+    background: transparent;
+    border: 0;
+    padding: 6px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .mobile-nav-btn.active {
+    color: var(--primary);
+    font-weight: 600;
+  }
+}

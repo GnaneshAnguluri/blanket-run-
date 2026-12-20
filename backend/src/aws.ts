@@ -1,19 +1,13 @@
-import jpeg from "jpeg-js";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
+  DeleteCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
   TransactWriteCommand,
-  DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { S3Client } from "@aws-sdk/client-s3";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 import {
@@ -21,33 +15,273 @@ import {
   PostToConnectionCommand,
 } from "@aws-sdk/client-apigatewaymanagementapi";
 import {
+  AdminDeleteUserCommand,
   CognitoIdentityProviderClient,
-  AdminGetUserCommand,
-  AdminCreateUserCommand,
-  AdminSetUserPasswordCommand,
-  AdminAddUserToGroupCommand,
-  AdminInitiateAuthCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import { type State, type Person, audit } from "../../packages/shared";
-import { seed, Problem } from "./domain";
-import { type DB, type Receipt, request, sweep } from "./service";
-const env = process.env,
-  TableName = env.TABLE!,
-  Bucket = env.BUCKET!;
+import {
+  type Claim,
+  type Person,
+  type State,
+  active,
+  audit,
+  isOpenNeed,
+  normalizeState,
+  userSiteIds,
+} from "../../packages/shared.ts";
+import { Problem, hash, seed } from "./domain.ts";
+import {
+  assertPhotoAccess,
+  assertSiteAccess,
+  authorize,
+  resolvePrincipalFromJwt,
+} from "./auth.ts";
+import {
+  type DB,
+  type InviteLookup,
+  type Receipt,
+  acceptInvitationByToken,
+  previewInvitationByToken,
+  request,
+  sweep,
+} from "./service.ts";
+import {
+  GUEST_SCOPE,
+  createCognitoUserSafely,
+  ensureGuestIdentity,
+  publicVolunteerSignup,
+  setCognitoUserEnabled,
+  syncCognitoUserRole,
+  validatePasswordStrength,
+  validateUsername,
+} from "./cognito.ts";
+import {
+  presignPhotoUpload,
+  presignPhotoView,
+  reencodePhotoToClean,
+} from "./uploads.ts";
+import { OpenMeteoClient } from "./weather/client.ts";
+import { DynamoWeatherStore } from "./weather/dynamo-store.ts";
+import {
+  handleWeatherConfig,
+  handleWeatherGet,
+  handleWeatherRefresh,
+  loadWeatherMatchContext,
+} from "./weather/http.ts";
+import { refreshOrgWeather } from "./weather/persistence.ts";
+
+const env = process.env;
+const TableName = env.TABLE!;
+const Bucket = env.BUCKET!;
+const PublicScope = env.PUBLIC_SCOPE || GUEST_SCOPE;
+
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
 });
-const s3 = new S3Client({}),
-  sns = new SNSClient({}),
-  sqs = new SQSClient({}),
-  cognito = new CognitoIdentityProviderClient({});
-const GUEST_ORG = "demo",
-  GUEST_CITY = "south_delhi",
-  GUEST_SCOPE = GUEST_ORG + "#" + GUEST_CITY,
-  GUEST_USER = "guest_demo";
+const s3 = new S3Client({});
+const sns = new SNSClient({});
+const sqs = new SQSClient({});
+const cognito = new CognitoIdentityProviderClient({});
+const weatherClient = new OpenMeteoClient();
+let cachedWeatherStore: DynamoWeatherStore | undefined;
+function getWeatherStore(): DynamoWeatherStore {
+  if (!cachedWeatherStore) {
+    cachedWeatherStore = new DynamoWeatherStore(ddb, TableName);
+  }
+  return cachedWeatherStore;
+}
+
+const ttl = (sec: number) => Math.floor(Date.now() / 1000) + sec;
+const key = (pk: string, sk: string) => ({ pk, sk });
+
+const fields = [
+  "sites",
+  "lots",
+  "needs",
+  "profiles",
+  "users",
+  "invitations",
+  "photos",
+  "claims",
+  "events",
+] as const;
+
+type TxItems = NonNullable<
+  ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
+>;
+
+function parseJsonBody(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") throw new Problem("Invalid JSON body", 400);
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Problem("JSON body must be an object", 400);
+    }
+    return parsed as Record<string, unknown>;
+  } catch (e) {
+    if (e instanceof Problem) throw e;
+    throw new Problem("Invalid JSON body", 400);
+  }
+}
+
+async function rows(pk: string) {
+  const items: Record<string, any>[] = [];
+  let cursor: Record<string, any> | undefined;
+  do {
+    const result = await ddb.send(
+      new QueryCommand({
+        TableName,
+        ConsistentRead: true,
+        KeyConditionExpression: "pk = :p",
+        ExpressionAttributeValues: { ":p": pk },
+        ExclusiveStartKey: cursor,
+      }),
+    );
+    items.push(...(result.Items || []));
+    cursor = result.LastEvaluatedKey;
+  } while (cursor);
+  return items;
+}
+
+function buildDiffTx(old: State, next: State): TxItems {
+  const tx: TxItems = [
+    {
+      Put: {
+        TableName,
+        Item: { ...key(next.scope, "meta"), version: next.version, low: next.low },
+        ConditionExpression: "attribute_not_exists(pk) OR #v = :v",
+        ExpressionAttributeNames: { "#v": "version" },
+        ExpressionAttributeValues: { ":v": old.version },
+      },
+    },
+  ];
+  for (const field of fields) {
+    const prev = new Map(old[field].map((x) => [x.id, JSON.stringify(x)]));
+    for (const data of next[field]) {
+      if (prev.get(data.id) !== JSON.stringify(data)) {
+        tx.push({
+          Put: {
+            TableName,
+            Item: { ...key(next.scope, field + "#" + data.id), data, field },
+          },
+        });
+      }
+    }
+  }
+  return tx;
+}
+
+const db: DB = {
+  async read(scope) {
+    const s = seed(scope, false);
+    const meta = await ddb.send(
+      new GetCommand({
+        TableName,
+        Key: key(scope, "meta"),
+        ConsistentRead: true,
+      }),
+    );
+    if (!meta.Item) return s;
+    s.version = Number(meta.Item.version ?? 0);
+    s.low = meta.Item.low;
+    const records = await rows(scope);
+    if (Number(records.find((x) => x.sk === "meta")?.version ?? 0) !== s.version) {
+      throw new Problem("Board updated. Retry.");
+    }
+    const raw: Partial<State> & { scope: string } = {
+      scope,
+      version: s.version,
+      low: s.low,
+    };
+    for (const f of fields) {
+      (raw[f] as unknown[]) = records
+        .filter((x) => x.field === f)
+        .map((x) => x.data);
+    }
+    const normalized = normalizeState(raw);
+    normalized.events.sort((a, b) => b.time - a.time);
+    return normalized;
+  },
+
+  async receipt(scope, k) {
+    return (
+      await ddb.send(
+        new GetCommand({
+          TableName,
+          Key: key("receipt#" + scope, k),
+          ConsistentRead: true,
+        }),
+      )
+    ).Item?.receipt as Receipt | undefined;
+  },
+
+  async write(old, s, k, receipt) {
+    const tx = buildDiffTx(old, s);
+    tx.push({
+      Put: {
+        TableName,
+        Item: { ...key("receipt#" + s.scope, k), receipt, ttl: ttl(86400) },
+        ConditionExpression: "attribute_not_exists(pk)",
+      },
+    });
+    if (tx.length > 100) {
+      throw new Problem("Too many changed records for one transaction", 422);
+    }
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
+    } catch (e: any) {
+      if (e?.name === "TransactionCanceledException") {
+        throw new Problem("Concurrent update. Refresh before trying again.");
+      }
+      throw e;
+    }
+  },
+
+  async writeStateOnly(old, s) {
+    const tx = buildDiffTx(old, s);
+    if (tx.length > 100) {
+      throw new Problem("Too many changed records for one transaction", 422);
+    }
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
+    } catch (e: any) {
+      if (e?.name === "TransactionCanceledException") {
+        throw new Problem("Concurrent update. Refresh before trying again.");
+      }
+      throw e;
+    }
+  },
+
+  async getInvite(tokenHash) {
+    const res = await ddb.send(
+      new GetCommand({
+        TableName,
+        Key: key("invites", tokenHash),
+        ConsistentRead: true,
+      }),
+    );
+    if (!res.Item) return undefined;
+    return {
+      scope: String(res.Item.scope),
+      invitationId: String(res.Item.invitationId),
+      ttl: typeof res.Item.ttl === "number" ? res.Item.ttl : undefined,
+    };
+  },
+
+  async putInvite(tokenHash, lookup: InviteLookup) {
+    await ddb.send(
+      new PutCommand({
+        TableName,
+        Item: { ...key("invites", tokenHash), ...lookup },
+      }),
+    );
+  },
+};
+
 async function guestSession() {
-  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID)
+  if (env.GUEST_MODE !== "true" || !env.USER_POOL || !env.CLIENT_ID) {
     throw new Problem("Guest demo disabled", 403);
+  }
   const cfg = await ddb.send(
     new GetCommand({
       TableName,
@@ -72,7 +306,7 @@ async function guestSession() {
         }),
       );
     } catch (e: any) {
-      if (e.name !== "ConditionalCheckFailedException") throw e;
+      if (e?.name !== "ConditionalCheckFailedException") throw e;
       const again = await ddb.send(
         new GetCommand({
           TableName,
@@ -82,44 +316,6 @@ async function guestSession() {
       );
       password = again.Item?.password as string;
     }
-  }
-  try {
-    await cognito.send(
-      new AdminGetUserCommand({
-        UserPoolId: env.USER_POOL,
-        Username: GUEST_USER,
-      }),
-    );
-  } catch (e: any) {
-    if (e.name !== "UserNotFoundException") throw e;
-    await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: env.USER_POOL,
-        Username: GUEST_USER,
-        MessageAction: "SUPPRESS",
-        UserAttributes: [
-          { Name: "email", Value: "guest-demo@blanketrun.local" },
-          { Name: "email_verified", Value: "true" },
-          { Name: "custom:orgId", Value: GUEST_ORG },
-          { Name: "custom:cityCode", Value: GUEST_CITY },
-        ],
-      }),
-    );
-    await cognito.send(
-      new AdminSetUserPasswordCommand({
-        UserPoolId: env.USER_POOL,
-        Username: GUEST_USER,
-        Password: password,
-        Permanent: true,
-      }),
-    );
-    await cognito.send(
-      new AdminAddUserToGroupCommand({
-        UserPoolId: env.USER_POOL,
-        Username: GUEST_USER,
-        GroupName: "coordinator",
-      }),
-    );
   }
   const existing = await ddb.send(
     new GetCommand({
@@ -131,9 +327,7 @@ async function guestSession() {
   if (!existing.Item) {
     const initial = seed(GUEST_SCOPE, true);
     initial.version = 1;
-    const tx: NonNullable<
-      ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
-    > = [
+    const tx: TxItems = [
       {
         Put: {
           TableName,
@@ -148,332 +342,163 @@ async function guestSession() {
         },
       },
     ];
-    for (const field of fields)
-      for (const data of initial[field])
+    for (const field of fields) {
+      for (const data of initial[field]) {
         tx.push({
           Put: {
             TableName,
             Item: { ...key(GUEST_SCOPE, field + "#" + data.id), data, field },
           },
         });
+      }
+    }
     try {
       await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
     } catch (e: any) {
-      if (e.name !== "TransactionCanceledException") throw e;
+      if (e?.name !== "TransactionCanceledException") throw e;
     }
   }
-  const auth = await cognito.send(
-    new AdminInitiateAuthCommand({
-      UserPoolId: env.USER_POOL,
-      ClientId: env.CLIENT_ID,
-      AuthFlow: "ADMIN_USER_PASSWORD_AUTH",
-      AuthParameters: { USERNAME: GUEST_USER, PASSWORD: password },
-    }),
-  );
-  const idToken = auth.AuthenticationResult?.IdToken;
-  if (!idToken) throw new Problem("Could not start guest session", 500);
-  return { idToken };
+  return ensureGuestIdentity(cognito, {
+    userPoolId: env.USER_POOL,
+    clientId: env.CLIENT_ID,
+    password,
+    guestScope: GUEST_SCOPE,
+  });
 }
-const ttl = (sec: number) => Math.floor(Date.now() / 1000) + sec;
-const key = (pk: string, sk: string) => ({ pk, sk });
-async function rows(pk: string) {
-  const items: Record<string, any>[] = [];
-  let cursor: Record<string, any> | undefined;
-  do {
-    const result = await ddb.send(
-      new QueryCommand({
-        TableName,
-        ConsistentRead: true,
-        KeyConditionExpression: "pk = :p",
-        ExpressionAttributeValues: { ":p": pk },
-        ExclusiveStartKey: cursor,
-      }),
-    );
-    items.push(...(result.Items || []));
-    cursor = result.LastEvaluatedKey;
-  } while (cursor);
-  return items;
-}
-const fields = [
-  "sites",
-  "lots",
-  "needs",
-  "profiles",
-  "claims",
-  "events",
-] as const;
-const db: DB = {
-  async read(scope) {
-    const s = seed(scope, false);
-    const meta = await ddb.send(
-      new GetCommand({
-        TableName,
-        Key: key(scope, "meta"),
-        ConsistentRead: true,
-      }),
-    );
-    if (!meta.Item) return s;
-    s.version = meta.Item.version;
-    s.low = meta.Item.low;
-    const records = await rows(scope);
-    if (records.find((x) => x.sk === "meta")?.version !== s.version)
-      throw new Problem("Board updated. Retry.");
-    for (const f of fields)
-      (s[f] as unknown[]) = records
-        .filter((x) => x.field === f)
-        .map((x) => x.data);
-    s.events.sort((a, b) => b.time - a.time);
-    return s;
-  },
-  async receipt(scope, k) {
-    return (
-      await ddb.send(
-        new GetCommand({
-          TableName,
-          Key: key("receipt#" + scope, k),
-          ConsistentRead: true,
-        }),
-      )
-    ).Item?.receipt as Receipt | undefined;
-  },
-  async write(old, s, k, receipt) {
-    const tx: NonNullable<
-      ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
-    > = [
-      {
-        Put: {
-          TableName,
-          Item: { ...key(s.scope, "meta"), version: s.version, low: s.low },
-          ConditionExpression: "attribute_not_exists(pk) OR #v = :v",
-          ExpressionAttributeNames: { "#v": "version" },
-          ExpressionAttributeValues: { ":v": old.version },
-        },
-      },
-      {
-        Put: {
-          TableName,
-          Item: { ...key("receipt#" + s.scope, k), receipt, ttl: ttl(86400) },
-          ConditionExpression: "attribute_not_exists(pk)",
-        },
-      },
-    ];
-    for (const field of fields) {
-      const prev = new Map(old[field].map((x) => [x.id, JSON.stringify(x)]));
-      for (const data of s[field])
-        if (prev.get(data.id) !== JSON.stringify(data))
-          tx.push({
-            Put: {
-              TableName,
-              Item: { ...key(s.scope, field + "#" + data.id), data, field },
-            },
-          });
-    }
-    if (tx.length > 100)
-      throw new Problem("Too many changed records for one transaction", 422);
-    try {
-      await ddb.send(new TransactWriteCommand({ TransactItems: tx }));
-    } catch (e: any) {
-      if (e.name === "TransactionCanceledException")
-        throw new Problem("Concurrent update. Refresh before trying again.");
-      throw e;
-    }
-  },
-};
+
 async function notify(message: string) {
   await sns.send(new PublishCommand({ TopicArn: env.TOPIC, Message: message }));
 }
-async function stream(records: any[]) {
+
+async function handleStream(records: any[]) {
   const ws = new ApiGatewayManagementApiClient({ endpoint: env.WS });
+  const batchItemFailures: { itemIdentifier: string }[] = [];
+
   for (const r of records) {
-    const row = r.dynamodb.NewImage;
-    if (!row) continue;
-    const scope = row.pk.S;
-    if (row.sk.S === "meta") {
-      const clients = await rows("socket#" + scope);
-      await Promise.all(
-        clients.map(async (x) => {
-          try {
-            await ws.send(
-              new PostToConnectionCommand({
-                ConnectionId: x.sk,
-                Data: Buffer.from(JSON.stringify({ version: row.version.N })),
-              }),
-            );
-          } catch (e: any) {
-            if (e.$metadata?.httpStatusCode === 410)
-              await ddb.send(
-                new DeleteCommand({ TableName, Key: key(x.pk, x.sk) }),
+    const seq = r.dynamodb?.SequenceNumber;
+    try {
+      const row = r.dynamodb?.NewImage;
+      if (!row) continue;
+      const scope = row.pk?.S;
+      if (!scope) continue;
+
+      if (row.sk?.S === "meta") {
+        const clients = await rows("socket#" + scope);
+        await Promise.allSettled(
+          clients.map(async (x) => {
+            try {
+              await ws.send(
+                new PostToConnectionCommand({
+                  ConnectionId: x.sk,
+                  Data: Buffer.from(JSON.stringify({ version: row.version?.N })),
+                }),
               );
-            else throw e;
-          }
-        }),
-      );
-    }
-    const alert = row.data?.M?.alert?.N;
-    const prevAlert = r.dynamodb.OldImage?.data?.M?.alert?.N;
-    if (
-      row.field?.S === "claims" &&
-      Number(row.data?.M?.surplus?.N || 0) > 0 &&
-      !row.data?.M?.ack?.BOOL &&
-      alert &&
-      alert !== prevAlert
-    ) {
-      await sqs.send(
-        new SendMessageCommand({
-          QueueUrl: env.QUEUE,
-          DelaySeconds: 300,
-          MessageBody: JSON.stringify({
-            scope,
-            claim: row.data.M.id.S,
-            alert,
+            } catch (e: any) {
+              if (e?.$metadata?.httpStatusCode === 410) {
+                await Promise.allSettled([
+                  ddb.send(new DeleteCommand({ TableName, Key: key(x.pk, x.sk) })),
+                  ddb.send(
+                    new DeleteCommand({
+                      TableName,
+                      Key: key("socketmap", x.sk),
+                    }),
+                  ),
+                ]);
+              } else {
+                console.error("WS push failed:", e?.name || "Unknown");
+              }
+            }
           }),
-        }),
-      );
-    }
-  }
-}
-async function scheduled(job: string) {
-  for (const { scope } of await rows("tenants")) {
-    if (job === "expiry") await sweep(db, scope);
-    else {
-      const s = await db.read(scope);
-      if (job === "audit") {
-        const errors = audit(s);
-        console.log(JSON.stringify({ scope, violations: errors.length }));
-        if (errors.length)
-          await notify(scope + " inventory check failed: " + errors.join(", "));
-      } else if (job === "weather" && s.sites.length) {
-        const { lat, lng } = s.sites[0];
-        const forecast = await fetch(
-          "https://api.open-meteo.com/v1/forecast?latitude=" +
-            lat +
-            "&longitude=" +
-            lng +
-            "&daily=temperature_2m_min&timezone=auto&forecast_days=1",
         );
-        if (forecast.ok) {
-          const data = (await forecast.json()) as any;
-          const low = data.daily.temperature_2m_min[0];
-          if (Number.isFinite(low) && low !== s.low)
-            await request(
-              db,
-              { scope, id: "Forecast", role: "system" },
-              "/api/action",
-              { op: "weather", low, version: s.version },
-              crypto.randomUUID(),
-            );
-        }
       }
+
+      const alert = row.data?.M?.alert?.N;
+      const prevAlert = r.dynamodb?.OldImage?.data?.M?.alert?.N;
+      if (
+        row.field?.S === "claims" &&
+        Number(row.data?.M?.surplus?.N || 0) > 0 &&
+        !row.data?.M?.ack?.BOOL &&
+        alert &&
+        alert !== prevAlert
+      ) {
+        await sqs.send(
+          new SendMessageCommand({
+            QueueUrl: env.QUEUE,
+            DelaySeconds: 300,
+            MessageBody: JSON.stringify({
+              scope,
+              claim: row.data.M.id.S,
+              alert,
+            }),
+          }),
+        );
+      }
+    } catch (e: any) {
+      console.error("Stream record error:", e?.name || "Unknown");
+      if (seq) batchItemFailures.push({ itemIdentifier: seq });
     }
   }
+  return { batchItemFailures };
 }
-async function signupUser(raw: any) {
-  if (env.GUEST_MODE !== "true" || !env.USER_POOL)
-    throw new Problem("Public signup disabled", 403);
-  const username = String(raw?.username || "").trim();
-  const email = String(raw?.email || "").trim().toLowerCase();
-  const password = String(raw?.password || "");
-  const org = String(raw?.orgId || GUEST_ORG).trim() || GUEST_ORG;
-  const city = String(raw?.cityCode || GUEST_CITY).trim() || GUEST_CITY;
-  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username))
-    throw new Problem(
-      "Username must be 3–32 characters (letters, digits, . _ -)",
-      422,
-    );
-  if (username === GUEST_USER)
-    throw new Problem("That username is reserved", 422);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-    throw new Problem("Enter a valid email address", 422);
-  if (password.length < 8)
-    throw new Problem("Password must be at least 8 characters", 422);
-  if (![org, city].every((v) => /^[\w-]{1,40}$/.test(v)))
-    throw new Problem(
-      "Org and city may only use letters, digits, _ or -",
-      422,
-    );
-  const scope = org + "#" + city;
-  const existingTenant =
-    scope === GUEST_SCOPE ||
-    Boolean(
-      (
-        await ddb.send(
-          new GetCommand({
-            TableName,
-            Key: key("tenants", scope),
-            ConsistentRead: true,
-          }),
-        )
-      ).Item,
-    );
-  const role = existingTenant ? "volunteer" : "coordinator";
-  try {
-    await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: env.USER_POOL,
-        Username: username,
-        MessageAction: "SUPPRESS",
-        UserAttributes: [
-          { Name: "email", Value: email },
-          { Name: "email_verified", Value: "true" },
-          { Name: "custom:orgId", Value: org },
-          { Name: "custom:cityCode", Value: city },
-        ],
-      }),
-    );
-  } catch (e: any) {
-    if (e.name === "UsernameExistsException")
-      throw new Problem("Username is already taken", 409);
-    if (e.name === "InvalidParameterException")
-      throw new Problem(e.message || "Invalid account details", 422);
-    throw e;
-  }
-  try {
-    await cognito.send(
-      new AdminSetUserPasswordCommand({
-        UserPoolId: env.USER_POOL,
-        Username: username,
-        Password: password,
-        Permanent: true,
-      }),
-    );
-    await cognito.send(
-      new AdminAddUserToGroupCommand({
-        UserPoolId: env.USER_POOL,
-        Username: username,
-        GroupName: role,
-      }),
-    );
-    if (!existingTenant)
-      await ddb.send(
-        new PutCommand({
-          TableName,
-          Item: { ...key("tenants", scope), scope },
-          ConditionExpression: "attribute_not_exists(pk)",
-        }),
-      );
-  } catch (e: any) {
-    if (e.name === "InvalidPasswordException")
-      throw new Problem(
-        "Password must include upper, lower, number, and symbol (min 8 chars)",
-        422,
-      );
-    if (e.name !== "ConditionalCheckFailedException") throw e;
-  }
-  return { ok: true, username, role, scope };
-}
-export async function handler(event: any) {
-  if (event.job) return scheduled(event.job);
-  if (event.Records?.[0]?.eventSource === "aws:dynamodb")
-    return stream(event.Records);
-  if (event.Records) {
-    for (const r of event.Records) {
+
+async function handleQueue(records: any[]) {
+  const batchItemFailures: { itemIdentifier: string }[] = [];
+  for (const r of records) {
+    try {
       const { scope, claim, alert } = JSON.parse(r.body);
       const c = (await db.read(scope)).claims.find((x) => x.id === claim);
-      if (c?.surplus && !c.ack && String(c.alert) === alert)
+      if (c?.surplus && !c.ack && String(c.alert) === alert) {
         await notify(scope + " · Run " + claim + " needs redirection");
+      }
+    } catch (e: any) {
+      console.error("SQS record error:", e?.name || "Unknown");
+      if (r.messageId) batchItemFailures.push({ itemIdentifier: r.messageId });
     }
-    return;
   }
+  return { batchItemFailures };
+}
+
+async function scheduled(job: string) {
+  const tenants = await rows("tenants");
+  for (const { scope } of tenants) {
+    try {
+      if (job === "expiry") {
+        await sweep(db, scope);
+      } else {
+        const s = await db.read(scope);
+        if (job === "audit") {
+          const errors = audit(s);
+          console.log(JSON.stringify({ scope, violations: errors.length }));
+          if (errors.length) {
+            await notify(
+              scope + " inventory check failed: " + errors.join(", "),
+            );
+          }
+        } else if (job === "weather") {
+          const summary = await refreshOrgWeather({
+            scope,
+            sites: s.sites,
+            store: getWeatherStore(),
+            client: weatherClient,
+          });
+          console.log(JSON.stringify({ event: "weather_refresh", ...summary }));
+        }
+      }
+    } catch (e: any) {
+      console.error("Scheduled job failed for tenant:", job, e?.name || "Unknown");
+    }
+  }
+}
+
+export async function handler(event: any) {
+  if (event.job) return scheduled(event.job);
+  if (event.Records?.[0]?.eventSource === "aws:dynamodb") {
+    return handleStream(event.Records);
+  }
+  if (event.Records) {
+    return handleQueue(event.Records);
+  }
+
   const reply = (statusCode: number, data: unknown) => ({
     statusCode,
     headers: {
@@ -482,9 +507,10 @@ export async function handler(event: any) {
     },
     body: JSON.stringify(data),
   });
+
   try {
     const ctx = event.requestContext;
-    if (ctx.connectionId) {
+    if (ctx?.connectionId) {
       if (ctx.routeKey === "$connect") {
         const ticket = event.queryStringParameters?.ticket;
         if (!ticket) return reply(403, {});
@@ -495,146 +521,296 @@ export async function handler(event: any) {
             ReturnValues: "ALL_OLD",
           }),
         );
-        if (!a || a.ttl < ttl(0)) return reply(403, {});
-        await ddb.send(
-          new PutCommand({
+        if (!a || Number(a.ttl) < ttl(0)) return reply(403, {});
+        const exp = ttl(7200);
+        await Promise.all([
+          ddb.send(
+            new PutCommand({
+              TableName,
+              Item: {
+                ...key("socket#" + a.scope, ctx.connectionId),
+                userId: a.userId,
+                ttl: exp,
+              },
+            }),
+          ),
+          ddb.send(
+            new PutCommand({
+              TableName,
+              Item: {
+                ...key("socketmap", ctx.connectionId),
+                scope: a.scope,
+                ttl: exp,
+              },
+            }),
+          ),
+        ]);
+      } else if (ctx.routeKey === "$disconnect") {
+        const mapped = await ddb.send(
+          new DeleteCommand({
             TableName,
-            Item: {
-              ...key("socket#" + a.scope, ctx.connectionId),
-              ttl: ttl(7200),
-            },
+            Key: key("socketmap", ctx.connectionId),
+            ReturnValues: "ALL_OLD",
           }),
         );
+        if (mapped.Attributes?.scope) {
+          await ddb.send(
+            new DeleteCommand({
+              TableName,
+              Key: key("socket#" + mapped.Attributes.scope, ctx.connectionId),
+            }),
+          );
+        }
       }
       return reply(200, {});
     }
-    if (event.rawPath === "/api/guest" && ctx.http?.method === "POST") {
+
+    const method = ctx?.http?.method;
+    const path = event.rawPath;
+
+    if (path === "/api/guest" && method === "POST") {
       return reply(200, await guestSession());
     }
-    if (event.rawPath === "/api/signup" && ctx.http?.method === "POST") {
-      const signupBody = event.body ? JSON.parse(event.body) : {};
-      return reply(201, await signupUser(signupBody));
+    if (path === "/api/signup" && method === "POST") {
+      const signupBody = parseJsonBody(event.body) ?? {};
+      const out = await publicVolunteerSignup(cognito, {
+        userPoolId: env.USER_POOL || "",
+        publicScope: PublicScope,
+        enabled: env.PUBLIC_VOLUNTEER_SIGNUP === "true",
+        raw: signupBody,
+      });
+      return reply(201, out);
     }
-    const jwt = ctx.authorizer?.jwt?.claims;
-    const org = jwt?.["custom:orgId"],
-      city = jwt?.["custom:cityCode"];
-    if (
-      ![org, city].every(
-        (v) => typeof v === "string" && /^[\w-]{1,60}$/.test(v),
-      ) ||
-      jwt.token_use !== "id"
-    )
-      throw new Problem("Missing organization or city", 403);
+    if (path === "/api/invitations/preview" && method === "POST") {
+      const body = parseJsonBody(event.body) ?? {};
+      const info = await previewInvitationByToken(db, String(body.token || ""));
+      return reply(200, info);
+    }
+    if (path === "/api/invitations/accept" && method === "POST") {
+      const body = parseJsonBody(event.body) ?? {};
+      if (!env.USER_POOL) throw new Problem("User pool unavailable", 500);
+      const token = String(body.token || "");
+      const username = validateUsername(String(body.username || ""));
+      const password = String(body.password || "");
+      validatePasswordStrength(password);
+
+      const preview = await previewInvitationByToken(db, token);
+      if (preview.status === "pending") {
+        throw new Problem("Invitation awaiting administrator approval", 409);
+      }
+      if (preview.status !== "approved") {
+        throw new Problem("Invitation is no longer valid.", 409);
+      }
+      const tokenHash = hash(token);
+      const lookup = await db.getInvite?.(tokenHash);
+      if (!lookup) throw new Problem("Invitation not found.", 404);
+      const s = await db.read(lookup.scope);
+      const inv = s.invitations.find((x) => x.id === lookup.invitationId);
+      if (!inv) throw new Problem("Invitation not found.", 404);
+      const [orgId, cityCode] = inv.scope.split("#");
+
+      await createCognitoUserSafely(cognito, {
+        userPoolId: env.USER_POOL,
+        username,
+        email: inv.email,
+        password,
+        orgId,
+        cityCode,
+        role: inv.role,
+        siteIds: inv.siteIds,
+        emailVerified: true,
+      });
+      let accepted;
+      try {
+        accepted = await acceptInvitationByToken(db, {
+          token,
+          username,
+          displayName:
+            typeof body.displayName === "string" ? body.displayName : undefined,
+        });
+      } catch (e) {
+        try {
+          await cognito.send(
+            new AdminDeleteUserCommand({
+              UserPoolId: env.USER_POOL,
+              Username: username,
+            }),
+          );
+        } catch {
+          console.error("Failed to rollback Cognito user after invite race");
+        }
+        throw e;
+      }
+      return reply(201, {
+        ok: true,
+        username,
+        role: accepted.user.role,
+        scope: accepted.scope,
+      });
+    }
+
+    const jwt = ctx?.authorizer?.jwt?.claims as
+      | Record<string, unknown>
+      | undefined;
+    if (!jwt) throw new Problem("Unauthorized", 401);
+    const org = String(jwt["custom:orgId"] || "");
+    const city = String(jwt["custom:cityCode"] || "");
+    if (!org || !city) throw new Problem("Missing organization or city", 403);
     const scope = org + "#" + city;
-    const groups = new Set(
-      String(jwt["cognito:groups"] || "")
-        .split(/[^a-z_]+/)
-        .filter(Boolean),
-    );
-    const role = [
-      "admin",
-      "coordinator",
-      "point_manager",
-      "shelter_staff",
-      "volunteer",
-    ].find((x) => groups.has(x));
-    if (!role) throw new Problem("No assigned group", 403);
-    const p: Person = {
-      scope,
-      id: jwt["cognito:username"] || jwt.sub,
-      role,
-      site: jwt["custom:site"],
-    };
-    const path = event.rawPath,
-      body = event.body ? JSON.parse(event.body) : undefined;
+    const s = await db.read(scope);
+    const p: Person = resolvePrincipalFromJwt(jwt, s);
+    const body = parseJsonBody(event.body);
+
+    if (path === "/api/weather" && method === "GET") {
+      const out = await handleWeatherGet(
+        s,
+        p,
+        getWeatherStore(),
+        weatherClient.getMetrics(),
+      );
+      return reply(out.status, out);
+    }
+    if (path === "/api/weather/refresh" && method === "POST") {
+      const out = await handleWeatherRefresh(
+        s,
+        p,
+        getWeatherStore(),
+        weatherClient,
+        Boolean(body?.force),
+      );
+      return reply(out.status, out);
+    }
+    if (path === "/api/weather/config" && method === "POST") {
+      const out = await handleWeatherConfig(
+        s,
+        p,
+        getWeatherStore(),
+        body ?? {},
+      );
+      return reply(out.status, out);
+    }
+
     if (path === "/api/socket") {
+      authorize(p, s, "socket");
       const ticket = crypto.randomUUID();
       await ddb.send(
         new PutCommand({
           TableName,
-          Item: { ...key("tickets", ticket), ttl: ttl(60), scope },
+          Item: {
+            ...key("tickets", ticket),
+            ttl: ttl(60),
+            scope,
+            userId: p.id,
+          },
         }),
       );
       return reply(200, { ticket });
     }
+
     if (path === "/api/uploads/presign") {
-      if (!Number.isInteger(body?.size) || body.size < 1 || body.size > 5242880)
-        throw new Problem("Invalid image size", 422);
-      const Key =
-        "raw/" +
-        org +
-        "/" +
-        city +
-        "/" +
-        jwt.sub +
-        "/" +
-        crypto.randomUUID() +
-        ".jpg";
-      return reply(200, {
-        key: Key,
-        url: await getSignedUrl(
-          s3,
-          new PutObjectCommand({
-            Bucket,
-            Key,
-            ContentType: "image/jpeg",
-            ContentLength: body.size,
-          }),
-          {
-            expiresIn: 300,
-            signableHeaders: new Set(["content-type", "content-length"]),
-          },
-        ),
+      const kind = body?.kind === "delivery" ? "delivery" : "lot";
+      let targetSite = "";
+      if (kind === "lot") {
+        authorize(p, s, "upload_lot");
+        targetSite = String(body?.site || "");
+        assertSiteAccess(p, targetSite, "point");
+        const siteRow = s.sites.find((x) => x.id === targetSite);
+        if (!siteRow || siteRow.kind !== "point") {
+          throw new Problem("Collection point not found", 404);
+        }
+      } else {
+        authorize(p, s, "upload_delivery");
+        const claimId = String(body?.claim || "");
+        const claimRow = s.claims.find((x) => x.id === claimId);
+        if (!claimRow || !active(claimRow)) {
+          throw new Problem("Active claim not found", 404);
+        }
+        if (
+          !["admin", "coordinator"].includes(p.role) &&
+          claimRow.user !== p.id
+        ) {
+          throw new Problem("This is another volunteer's run.", 403);
+        }
+        const needRow = s.needs.find((x) => x.id === claimRow.need);
+        if (!needRow || !isOpenNeed(needRow) || claimRow.status !== "En route") {
+          throw new Problem("Claim is not ready for delivery photo", 409);
+        }
+        targetSite = needRow.site;
+      }
+      const ownerSub = String(jwt.sub || p.id);
+      const signed = await presignPhotoUpload(s3, {
+        bucket: Bucket,
+        org,
+        city,
+        site: targetSite,
+        ownerSub,
+        kind,
+        size: Number(body?.size),
+        contentType: String(body?.contentType || "image/jpeg"),
       });
+      return reply(200, signed);
     }
 
     if (path === "/api/uploads/view") {
-      const Key = body?.key;
-      if (
-        typeof Key !== "string" ||
-        !Key.startsWith("clean/" + org + "/" + city + "/")
-      )
-        throw new Problem("Unknown photo", 403);
-      return reply(200, {
-        url: await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key }), {
-          expiresIn: 900,
-        }),
+      authorize(p, s, "upload_view");
+      const rawKey = String(body?.key || "");
+      const photo = s.photos.find((x) => x.key === rawKey);
+      if (!photo) throw new Problem("Unknown photo", 404);
+      assertPhotoAccess(p, s, photo);
+      const signed = await presignPhotoView(s3, {
+        bucket: Bucket,
+        cleanKey: photo.key,
+        expectedOrg: org,
+        expectedCity: city,
       });
+      return reply(200, signed);
     }
-    if (body?.photo) {
-      const Key = String(body.photo);
-      if (!Key.startsWith("raw/" + org + "/" + city + "/" + jwt.sub + "/"))
-        throw new Problem("Wrong upload owner", 403);
-      const object = await s3.send(new GetObjectCommand({ Bucket, Key }));
-      if (
-        !object.Body ||
-        !object.ContentLength ||
-        object.ContentLength > 5242880
-      )
-        throw new Problem("Invalid image", 422);
-      let image;
-      try {
-        image = jpeg.decode(await object.Body.transformToByteArray(), {
-          maxResolutionInMP: 3,
-          maxMemoryUsageInMB: 128,
-        });
-      } catch {
-        throw new Problem("Invalid JPEG image", 422);
+
+    if (body && "photo" in body && body.photo) {
+      const op = path === "/api/claims" ? "claim" : String(body.op || "");
+      if (op !== "intake" && op !== "deliver") {
+        throw new Problem("Photo uploads are only permitted on intake or delivery", 422);
       }
-      const safe = jpeg.encode(
-        { data: image.data, width: image.width, height: image.height },
-        82,
-      );
-      body.photo = Key.replace(/^raw\//, "clean/");
-      await s3.send(
-        new PutObjectCommand({
-          Bucket,
-          Key: body.photo,
-          ContentType: "image/jpeg",
-          Body: safe.data,
-        }),
-      );
+      authorize(p, s, op);
+      if (Number(body.version) !== s.version) {
+        throw new Problem("Board changed. Review current quantities and try again.", 409);
+      }
+      if (op === "intake") {
+        assertSiteAccess(p, String(body.site || ""), "point");
+      } else {
+        const claimRow = s.claims.find((x: Claim) => x.id === String(body.claim || ""));
+        if (!claimRow || claimRow.status !== "En route" || claimRow.surplus > 0) {
+          throw new Problem("Claim is not ready for delivery photo", 409);
+        }
+        if (
+          !["admin", "coordinator"].includes(p.role) &&
+          claimRow.user !== p.id
+        ) {
+          throw new Problem("This is another volunteer's run.", 403);
+        }
+      }
+      const ownerSub = String(jwt.sub || p.id);
+      const reencoded = await reencodePhotoToClean(s3, {
+        bucket: Bucket,
+        rawKey: String(body.photo),
+        expectedOrg: org,
+        expectedCity: city,
+        expectedOwnerSub: ownerSub,
+      });
+      body.photo = reencoded.cleanKey;
+      body.photoKey = reencoded.cleanKey;
+      const filePart = reencoded.cleanKey.split("/").at(-1) || "";
+      body.photoId = filePart.replace(/\.jpg$/, "") || crypto.randomUUID();
     }
+
+    const needsWeather =
+      path === "/api/matches" ||
+      path === "/api/claims" ||
+      body?.op === "claim" ||
+      body?.op === "reroute";
+    const wxCtx = needsWeather
+      ? await loadWeatherMatchContext(scope, getWeatherStore())
+      : undefined;
 
     const out = await request(
       db,
@@ -642,18 +818,56 @@ export async function handler(event: any) {
       path,
       body,
       event.headers?.["idempotency-key"],
+      {
+        trustedJwt: true,
+        weatherMap: wxCtx?.weatherMap,
+        weatherConfig: wxCtx?.weatherConfig,
+      },
     );
+
     if (
       body?.op === "site" &&
       out.status < 300 &&
-      ["admin", "coordinator"].includes(role)
-    )
+      ["admin", "coordinator"].includes(p.role)
+    ) {
       await ddb.send(
         new PutCommand({
           TableName,
           Item: { ...key("tenants", scope), scope },
         }),
       );
+    }
+
+    if (
+      env.USER_POOL &&
+      out.status < 300 &&
+      "user" in out &&
+      out.user &&
+      body?.op
+    ) {
+      if (body.op === "user_role") {
+        try {
+          await syncCognitoUserRole(cognito, {
+            userPoolId: env.USER_POOL,
+            username: out.user.id,
+            nextRole: out.user.role,
+          });
+        } catch (e: any) {
+          console.error("Cognito role sync failed:", e?.name || "Unknown");
+        }
+      } else if (body.op === "user_status") {
+        try {
+          await setCognitoUserEnabled(cognito, {
+            userPoolId: env.USER_POOL,
+            username: out.user.id,
+            enabled: out.user.status === "active",
+          });
+        } catch (e: any) {
+          console.error("Cognito status sync failed:", e?.name || "Unknown");
+        }
+      }
+    }
+
     return reply(out.status, out);
   } catch (e) {
     if (e instanceof Problem) return reply(e.status, { message: e.message });
@@ -661,3 +875,5 @@ export async function handler(event: any) {
     return reply(500, { message: "Service unavailable. Retry shortly." });
   }
 }
+
+export { userSiteIds };

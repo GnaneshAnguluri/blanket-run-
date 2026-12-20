@@ -1,0 +1,246 @@
+/* Weather intelligence theme — aligned with Shelter Pulse semantic tokens */
+
+.wx-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wx-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: var(--space-3);
+}
+
+.wx-kpi {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wx-kpi strong {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.wx-kpi small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.wx-kpi-crit {
+  border-color: var(--critical-border);
+  background: var(--critical-soft);
+}
+.wx-kpi-crit strong { color: var(--critical); }
+.wx-kpi-warn {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+.wx-kpi-warn strong { color: var(--warning); }
+.wx-kpi-ok {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+}
+.wx-kpi-ok strong { color: var(--success); }
+
+.wx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+}
+.wx-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+
+.wx-risk-critical { color: var(--critical); background: var(--critical-soft); border-color: var(--critical-border); }
+.wx-risk-high { color: var(--primary); background: var(--primary-soft); border-color: var(--primary-border); }
+.wx-risk-elevated { color: var(--warning); background: var(--warning-soft); border-color: var(--warning-border); }
+.wx-risk-normal { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }
+.wx-risk-unknown { color: var(--text-secondary); background: var(--bg); border-color: var(--border-strong); }
+
+.wx-fresh-fresh { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }
+.wx-fresh-stale { color: var(--warning); background: var(--warning-soft); border-color: var(--warning-border); }
+.wx-fresh-unavailable { color: var(--text-secondary); background: var(--bg); border-color: var(--border-strong); }
+.wx-fresh-invalid { color: var(--critical); background: var(--critical-soft); border-color: var(--critical-border); }
+
+.wx-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.wx-block {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wx-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+.wx-temp-main {
+  font-size: 1.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.wx-metrics-mini {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.wx-metrics-mini > div {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+}
+.wx-metrics-mini b {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding: 14px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  min-height: 150px;
+}
+.wx-chart-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.wx-chart-track {
+  width: 100%;
+  max-width: 34px;
+  height: 82px;
+  background: var(--bg);
+  border-radius: 6px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.wx-chart-bar {
+  width: 100%;
+  background: var(--secondary);
+  border-radius: 4px 4px 0 0;
+  transition: height 180ms ease;
+}
+.wx-chart-val {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.wx-chart-day {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wx-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.wx-table-wrap th,
+.wx-table-wrap td {
+  padding: 8px 9px;
+  font-size: 12.5px;
+}
+.wx-row-selected {
+  background: var(--primary-soft);
+}
+.wx-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--space-3);
+}
+.wx-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+.wx-disclaimer {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-style: italic;
+}
+.wx-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-3);
+}
+.wx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.wx-attribution {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 768px) {
+  .wx-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .wx-metrics-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wx-chart { overflow-x: auto; grid-template-columns: repeat(7, minmax(46px, 1fr)); }
+}
