@@ -85,7 +85,7 @@ export function InvitationsPanel({
               {copied === "token" ? <Check /> : <Copy />}{" "}
               {copied === "token" ? t("Token copied", "टोकन कॉपी हो गया") : t("Copy token", "टोकन कॉपी करें")}
             </button>
-            <button type="button" className="sm" onClick={() => copyText(`${location.origin}/login?invite=${encodeURIComponent(inviteNotice.token)}`, "link")}>
+            <button type="button" className="sm" onClick={() => copyText(`${location.origin}/invite?invite=${encodeURIComponent(inviteNotice.token)}`, "link")}>
               {copied === "link" ? <Check /> : <Copy />}{" "}
               {copied === "link" ? t("Link copied", "लिंक कॉपी हो गया") : t("Copy accept link", "स्वीकार लिंक कॉपी करें")}
             </button>

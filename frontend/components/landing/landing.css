@@ -232,6 +232,36 @@ html { scroll-behavior: smooth; }
 .lp-role-card strong { font-size: var(--text-sm); font-weight: 700; }
 .lp-role-card p { font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.5; }
 
+/* 3D Hero Chip & Tactile Card Elevation */
+.lp-weave-card { position: relative; }
+.lp-3d-chip {
+  position: absolute; top: 14px; left: 14px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: var(--radius-full);
+  background: var(--surface); border: 1px solid var(--border);
+  font-size: 11px; font-weight: 600; color: var(--text-secondary);
+  box-shadow: var(--shadow-xs); pointer-events: none;
+}
+.lp-3d-chip svg { width: 13px; height: 13px; color: var(--primary); }
+a.lp-node { text-decoration: none; color: inherit; transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+a.lp-node:hover { transform: translateY(-2px); border-color: var(--primary); box-shadow: var(--shadow-sm); }
+
+.lp-mission-card, .lp-role-card, .lp-pillar, .lp-impact-list li {
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-mission-card:hover, .lp-role-card:hover, .lp-pillar:hover {
+    transform: perspective(900px) translateY(-4px) rotateX(1.5deg);
+    box-shadow: var(--shadow-lg);
+    border-color: var(--primary-border);
+  }
+  .lp-impact-list li:hover {
+    transform: translateX(4px);
+    border-color: var(--success-border);
+  }
+}
+
 /* Footer */
 .lp-footer { background: var(--surface-subtle); border-top: 1px solid var(--border); padding: 24px 0; }
 .lp-footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import {
   ArrowRight,
   Building2,
@@ -25,6 +25,8 @@ import { CentreLocator } from "./CentreLocator";
 import { JourneySection } from "./JourneySection";
 import { LandingNav } from "./LandingNav";
 import "./landing.css";
+
+const HeroBlanket3D = lazy(() => import("./HeroBlanket3D"));
 
 const MISSION_ICONS: readonly LucideIcon[] = [
   HeartHandshake,
@@ -124,40 +126,38 @@ export function LandingPage({ onOpenAuth }: { onOpenAuth: () => void }) {
                 </div>
               </div>
 
-              <div className="lp-hero-visual" aria-hidden="true">
+              <div className="lp-hero-visual">
                 <div className="lp-weave-card">
-                  <svg className="lp-weave-svg" viewBox="0 0 360 300" fill="none">
-                    <defs>
-                      <radialGradient id="lpWarmGlow" cx="50%" cy="46%" r="54%">
-                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.24" />
-                        <stop offset="65%" stopColor="currentColor" stopOpacity="0.06" />
-                        <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-                      </radialGradient>
-                    </defs>
-                    <rect width="360" height="300" rx="20" fill="url(#lpWarmGlow)" />
-                    <circle cx="180" cy="144" r="112" stroke="currentColor" strokeOpacity="0.16" strokeDasharray="4 8" />
-                    <circle cx="180" cy="144" r="78" stroke="currentColor" strokeOpacity="0.24" />
-                    <path d="M98 112L180 68L262 112V194L180 238L98 194Z" fill="var(--surface)" fillOpacity="0.72" stroke="currentColor" strokeOpacity="0.3" strokeWidth="1.5" />
-                    <path d="M98 112L180 156L262 112M180 156V238" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
-                    <path d="M126 144L180 114L234 144L180 174Z" fill="var(--primary)" fillOpacity="0.18" stroke="var(--primary)" strokeWidth="1.5" />
-                    <path d="M142 162L180 183L218 162M142 178L180 199L218 178" stroke="var(--primary)" strokeOpacity="0.72" strokeWidth="2.5" strokeLinecap="round" />
-                  </svg>
+                  <span className="lp-3d-chip">
+                    <Compass aria-hidden="true" />
+                    <span>{t("Drag to rotate · Interactive 3D", "घुमाने के लिए खींचें · इंटरैक्टिव 3D")}</span>
+                  </span>
+                  <Suspense
+                    fallback={
+                      <svg className="lp-weave-svg" viewBox="0 0 360 300" fill="none" aria-hidden="true">
+                        <path d="M98 112L180 68L262 112V194L180 238L98 194Z" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.5" strokeOpacity="0.4" />
+                        <path d="M126 144L180 114L234 144L180 174Z" fill="var(--primary)" fillOpacity="0.24" stroke="var(--primary)" strokeWidth="1.5" />
+                      </svg>
+                    }
+                  >
+                    <HeroBlanket3D />
+                  </Suspense>
 
                   <div className="lp-node-strip">
-                    <span className="lp-node">
+                    <a href="#mission" className="lp-node">
                       <HeartHandshake />
                       <span>{t("Community", "समुदाय")}</span>
-                    </span>
+                    </a>
                     <ArrowRight className="lp-node-arrow" />
-                    <span className="lp-node is-hub">
+                    <a href="#centres" className="lp-node is-hub">
                       <Building2 />
                       <span>{t("Centre", "केंद्र")}</span>
-                    </span>
+                    </a>
                     <ArrowRight className="lp-node-arrow" />
-                    <span className="lp-node is-shelter">
+                    <a href="#how-it-works" className="lp-node is-shelter">
                       <House />
                       <span>{t("Shelter", "आश्रय")}</span>
-                    </span>
+                    </a>
                   </div>
                 </div>
               </div>

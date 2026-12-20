@@ -21,7 +21,11 @@ export function useAppSession(t: (a: string, b: string) => string) {
   const [message, setMessage] = useState("");
   const [pinNotice, setPinNotice] = useState<{ pin: string; label: string } | null>(null);
   const [inviteNotice, setInviteNotice] = useState<InviteNotice | null>(null);
-  const [auth, setAuth] = useState(local && location.pathname !== "/login");
+  const [auth, setAuth] = useState(() => {
+    if (!local) return false;
+    const p = location.pathname.replace(/\/+$/, "") || "/";
+    return p !== "/" && p !== "/home" && p !== "/welcome" && p !== "/login" && p !== "/signin" && p !== "/signup" && p !== "/invite";
+  });
   const [authError, setAuthError] = useState("");
   const [accessBanner, setAccessBanner] = useState("");
   const [pending, setPending] = useState<Awaited<ReturnType<typeof queue>>>([]);

@@ -90,7 +90,7 @@ test("distinct dashboards, shelter-detail role guards, and distribution route st
   assert.match(detailSrc, /canEditSite &&/);
 
   const mainSrc = readFileSync("frontend/main.tsx", "utf8");
-  assert.match(mainSrc, /key:\s*"distribution",\s*path:\s*"\/distribution"/);
+  assert.match(mainSrc, /key:\s*"distribution",\s*path:\s*APP_PATHS\.distribution/);
   assert.match(mainSrc, /distribution:\s*isPrivileged/);
   assert.match(mainSrc, /routeKey === "distribution" && <DistributionPlanner/);
 

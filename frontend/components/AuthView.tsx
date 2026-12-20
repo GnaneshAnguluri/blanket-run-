@@ -29,10 +29,14 @@ type AuthMode = "signin" | "signup" | "invite";
 export function AuthView({
   onAuthenticated,
   initialNotice = "",
+  initialMode,
+  onModeChange,
   onBackToHome,
 }: {
   onAuthenticated: () => void;
   initialNotice?: string;
+  initialMode?: AuthMode;
+  onModeChange?: (mode: AuthMode) => void;
   onBackToHome?: () => void;
 }) {
   const { t, hi, toggleLang } = useI18n();
@@ -45,7 +49,7 @@ export function AuthView({
   }, []);
 
   const [mode, setMode] = useState<AuthMode>(
-    initialInvite ? "invite" : "signin",
+    initialMode ?? (initialInvite ? "invite" : "signin"),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -64,6 +68,7 @@ export function AuthView({
     setError("");
     setNotice("");
     setMode(next);
+    onModeChange?.(next);
   }
 
   async function handleSignIn(e: React.FormEvent<HTMLFormElement>) {
@@ -80,7 +85,6 @@ export function AuthView({
         String(f.newpass || ""),
       );
       if (!local) {
-        history.replaceState({}, "", "/");
         onAuthenticated();
       }
     } catch (err: any) {
@@ -110,7 +114,6 @@ export function AuthView({
       await signup({ username: uname, email, password: pw });
       created = true;
       await login(uname, pw, "");
-      history.replaceState({}, "", "/");
       onAuthenticated();
     } catch (err: any) {
       if (created) {
@@ -166,7 +169,6 @@ export function AuthView({
     setNotice("");
     try {
       await guestLogin();
-      history.replaceState({}, "", "/");
       onAuthenticated();
     } catch (err: any) {
       setError(err.message || t("Guest demo unavailable", "अतिथि डेमो उपलब्ध नहीं है"));

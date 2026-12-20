@@ -5,6 +5,7 @@ import {
   Building2,
   ChartColumn,
   CloudSnow,
+  Compass,
   FlaskConical,
   House,
   LayoutDashboard,
@@ -22,6 +23,14 @@ import { QRCodeSVG } from "qrcode.react";
 import { active, userSiteIds } from "../packages/shared";
 import { local, logout } from "./api";
 import { LanguageProvider, useI18n } from "./i18n/context";
+import {
+  APP_PATHS,
+  AUTH_PATHS,
+  resolveRoute,
+  sanitizeNextPath,
+  type AppRouteKey,
+  type AuthMode,
+} from "./routes";
 import { AuthView } from "./components/AuthView";
 import { LandingPage } from "./components/landing/LandingPage";
 import { AuditView, SitesView, UsersView } from "./components/AdminViews";
@@ -35,108 +44,133 @@ import { useAppSession } from "./components/ui/useAppSession";
 import { PageHeader } from "./components/Shared";
 import "./style.css";
 
-type RouteKey =
-  | "overview" | "intake" | "route" | "shelters"
-  | "distribution" | "analytics" | "weather" | "sites" | "users"
-  | "audit" | "verify" | "profile";
-
-const ROUTES: readonly (NavRouteDef & { key: RouteKey })[] = [
-  { key: "overview", path: "/", label: "Overview", hi: "अवलोकन", group: "ops", icon: LayoutDashboard },
-  { key: "intake", path: "/intake", label: "Intake", hi: "संग्रह", group: "ops", icon: Boxes },
-  { key: "route", path: "/route", label: "My route", hi: "मेरा मार्ग", group: "ops", icon: Route },
-  { key: "shelters", path: "/shelter", label: "Shelters", hi: "आश्रय स्थल", group: "ops", icon: House },
-  { key: "weather", path: "/weather", label: "Weather", hi: "मौसम", group: "planning", icon: CloudSnow },
-  { key: "distribution", path: "/distribution", label: "Distribution", hi: "वितरण", group: "planning", icon: Truck },
-  { key: "analytics", path: "/analytics", label: "Analytics", hi: "विश्लेषण", group: "planning", icon: ChartColumn },
-  { key: "sites", path: "/sites", label: "Sites", hi: "स्थल", group: "admin", icon: Building2 },
-  { key: "users", path: "/users", label: "Users", hi: "उपयोगकर्ता", group: "admin", icon: Users },
-  { key: "audit", path: "/audit", label: "Audit log", hi: "ऑडिट रिकॉर्ड", group: "admin", icon: ScrollText },
-  { key: "verify", path: "/verify", label: "Verify", hi: "जाँच", group: "admin", icon: FlaskConical },
-  { key: "profile", path: "/profile", label: "Profile", hi: "प्रोफ़ाइल", group: "admin", icon: UserCircle2 },
+const ROUTES: readonly (NavRouteDef & { key: AppRouteKey })[] = [
+  { key: "overview", path: APP_PATHS.overview, label: "Overview", hi: "अवलोकन", group: "ops", icon: LayoutDashboard },
+  { key: "intake", path: APP_PATHS.intake, label: "Intake", hi: "संग्रह", group: "ops", icon: Boxes },
+  { key: "route", path: APP_PATHS.route, label: "My route", hi: "मेरा मार्ग", group: "ops", icon: Route },
+  { key: "shelters", path: APP_PATHS.shelters, label: "Shelters", hi: "आश्रय स्थल", group: "ops", icon: House },
+  { key: "weather", path: APP_PATHS.weather, label: "Weather", hi: "मौसम", group: "planning", icon: CloudSnow },
+  { key: "distribution", path: APP_PATHS.distribution, label: "Distribution", hi: "वितरण", group: "planning", icon: Truck },
+  { key: "analytics", path: APP_PATHS.analytics, label: "Analytics", hi: "विश्लेषण", group: "planning", icon: ChartColumn },
+  { key: "sites", path: APP_PATHS.sites, label: "Sites", hi: "स्थल", group: "admin", icon: Building2 },
+  { key: "users", path: APP_PATHS.users, label: "Users", hi: "उपयोगकर्ता", group: "admin", icon: Users },
+  { key: "audit", path: APP_PATHS.audit, label: "Audit log", hi: "ऑडिट रिकॉर्ड", group: "admin", icon: ScrollText },
+  { key: "verify", path: APP_PATHS.verify, label: "Verify", hi: "जाँच", group: "admin", icon: FlaskConical },
+  { key: "profile", path: APP_PATHS.profile, label: "Profile", hi: "प्रोफ़ाइल", group: "admin", icon: UserCircle2 },
 ];
-
-const isPublicHomePath = (pathname: string) => pathname === "/home" || pathname === "/welcome";
-const isAuthPath = (pathname: string) =>
-  pathname === "/login" || pathname === "/signin" || pathname === "/signup";
-
-const resolveRouteKey = (pathname: string): RouteKey => {
-  if (pathname === "/needs") return "shelters";
-  return ROUTES.find((r) => r.path === pathname)?.key || "overview";
-};
 
 function App() {
   const { hi, toggleLang, t, roleName } = useI18n();
-  const [pathname, setPathname] = useState(() => location.pathname);
-  const [routeKey, setRouteKey] = useState<RouteKey>(() => resolveRouteKey(location.pathname));
-  const [showAuth, setShowAuth] = useState(
-    () => isAuthPath(location.pathname) || new URLSearchParams(location.search).has("invite"),
-  );
+  const [loc, setLoc] = useState(() => ({
+    pathname: location.pathname,
+    search: location.search,
+  }));
   const session = useAppSession(t);
   const { setMessage } = session;
 
-  const go = useCallback((key: string) => {
-    const def = ROUTES.find((r) => r.key === key) || ROUTES[0];
-    if (location.pathname !== def.path) history.pushState({}, "", def.path);
-    setPathname(def.path);
-    setRouteKey(def.key);
-    setMessage((prev) => (prev && !/error|fail|denied|offline|pending/i.test(prev) ? "" : prev));
-    window.scrollTo(0, 0);
-  }, [setMessage]);
-
-  const openAuth = useCallback(() => {
-    if (local && isPublicHomePath(location.pathname)) {
-      history.pushState({}, "", "/");
-      setPathname("/");
-      setRouteKey("overview");
-      setShowAuth(false);
-      session.setAuth(true);
-      window.scrollTo(0, 0);
-      return;
-    }
-    if (!isAuthPath(location.pathname)) history.pushState({}, "", "/login");
-    setPathname("/login");
-    setShowAuth(true);
-    window.scrollTo(0, 0);
-  }, [session]);
-
-  const openPublicHome = useCallback(() => {
-    const nextPath = local ? "/home" : "/";
-    if (location.pathname !== nextPath) history.pushState({}, "", nextPath);
-    setPathname(nextPath);
-    setShowAuth(false);
+  const pushPath = useCallback((path: string, replace = false) => {
+    if (replace) history.replaceState({}, "", path);
+    else if (location.pathname + location.search !== path) history.pushState({}, "", path);
+    setLoc({ pathname: location.pathname, search: location.search });
     window.scrollTo(0, 0);
   }, []);
 
+  const route = resolveRoute(loc.pathname, loc.search);
+
+  // Normalize legacy aliases (/home -> /, /route -> /app/route, /?invite= -> /invite?invite=)
   useEffect(() => {
-    const onPop = () => {
-      setPathname(location.pathname);
-      setRouteKey(resolveRouteKey(location.pathname));
-      setShowAuth(isAuthPath(location.pathname) || new URLSearchParams(location.search).has("invite"));
-    };
+    if ("redirect" in route && route.redirect) {
+      pushPath(route.redirect, true);
+    }
+  }, [route, pushPath]);
+
+  useEffect(() => {
+    const onPop = () => setLoc({ pathname: location.pathname, search: location.search });
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  if (isPublicHomePath(pathname)) {
-    return <LandingPage onOpenAuth={openAuth} />;
-  }
-
-  if (!session.auth) {
-    if (!showAuth) {
-      return <LandingPage onOpenAuth={openAuth} />;
+  // Redirect unauthenticated visitors requesting /app/* cleanly to /login?next=...
+  useEffect(() => {
+    if (route.kind === "app" && !session.auth && !local) {
+      const next = sanitizeNextPath(loc.pathname + loc.search);
+      pushPath(`/login?next=${encodeURIComponent(next)}`, true);
     }
+  }, [route.kind, session.auth, loc.pathname, loc.search, pushPath]);
+
+  const go = useCallback((key: string) => {
+    const def = ROUTES.find((r) => r.key === key) || ROUTES[0];
+    pushPath(def.path);
+    setMessage((prev) => (prev && !/error|fail|denied|offline|pending/i.test(prev) ? "" : prev));
+  }, [pushPath, setMessage]);
+
+  const handleModeChange = useCallback((mode: AuthMode) => {
+    const target = AUTH_PATHS[mode];
+    const search = mode === "invite" ? loc.search : "";
+    pushPath(`${target}${search}`, true);
+  }, [loc.search, pushPath]);
+
+  const handleAuthenticated = useCallback(() => {
+    session.setAuthError("");
+    session.setAccessBanner("");
+    const next = sanitizeNextPath(new URLSearchParams(location.search).get("next"));
+    pushPath(next, true);
+    session.setAuth(true);
+  }, [pushPath, session]);
+
+  // 1. Public Homepage — always canonical "/"
+  if (route.kind === "landing") {
     return (
-      <AuthView
-        onBackToHome={openPublicHome}
-        onAuthenticated={() => {
-          session.setAuthError("");
-          session.setAccessBanner("");
-          setShowAuth(false);
-          setPathname(location.pathname);
-          setRouteKey(resolveRouteKey(location.pathname));
-          session.setAuth(true);
+      <LandingPage
+        onOpenAuth={() => {
+          if (session.auth && !local) pushPath(APP_PATHS.overview);
+          else pushPath(AUTH_PATHS.signin);
         }}
       />
+    );
+  }
+
+  // 2. Authentication Routes — /login, /signup, /invite
+  if (route.kind === "auth") {
+    return (
+      <AuthView
+        key={route.mode}
+        initialMode={route.mode}
+        onModeChange={handleModeChange}
+        onBackToHome={() => pushPath("/")}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  // 3. Honest 404 Not Found for unknown URLs
+  if (route.kind === "not_found") {
+    return (
+      <main className="login">
+        <article className="access-panel">
+          <Compass className="access-icon" />
+          <h1>{t("Page not found", "पृष्ठ नहीं मिला")}</h1>
+          <p>{t("We could not find a page at", "इस पते पर कोई पृष्ठ उपलब्ध नहीं है:")} <b>{route.path}</b>.</p>
+          <div className="row mt-12">
+            <button type="button" className="primary" onClick={() => pushPath("/")}>{t("Go to homepage", "होम पेज पर जाएँ")}</button>
+            <button type="button" onClick={() => pushPath(session.auth ? APP_PATHS.overview : AUTH_PATHS.signin)}>
+              {session.auth ? t("Open workspace", "कार्यस्थल खोलें") : t("Login", "लॉग इन")}
+            </button>
+          </div>
+        </article>
+      </main>
+    );
+  }
+
+  // 4. Authenticated Workspace Routes (/app and /app/*)
+  if (!session.auth) {
+    return (
+      <main className="login">
+        <article className="access-panel">
+          <Snowflake className="access-icon" />
+          <h2>{t("Redirecting to sign in...", "लॉग इन पृष्ठ पर जा रहे हैं...")}</h2>
+        </article>
+      </main>
     );
   }
 
@@ -171,6 +205,7 @@ function App() {
     );
   }
 
+  const routeKey = route.key;
   const { state: s, person: p } = session.board;
   const isAdmin = p.role === "admin";
   const isPrivileged = isAdmin || p.role === "coordinator";
@@ -179,13 +214,13 @@ function App() {
   const isStaff = isPrivileged || p.role === "shelter_staff";
   const mineCount = s.claims.filter((c) => active(c) && c.user === p.id).length;
 
-  const allowed: Record<RouteKey, boolean> = {
+  const allowed: Record<AppRouteKey, boolean> = {
     overview: true, intake: isManager, route: isRunner, shelters: isStaff,
     distribution: isPrivileged, analytics: isPrivileged, weather: isManager || isStaff, sites: isPrivileged,
     users: isPrivileged, audit: isAdmin, verify: local && isAdmin, profile: true,
   };
 
-  const pageTitles: Record<RouteKey, string> = {
+  const pageTitles: Record<AppRouteKey, string> = {
     overview: t("Operations overview", "कार्य अवलोकन"),
     intake: t("Donation intake", "योगदान संग्रह"),
     route: t("My route", "मेरा मार्ग"),

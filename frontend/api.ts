@@ -225,7 +225,7 @@ export async function login(
 ): Promise<void> {
   if (local) {
     sessionStorage.user = name;
-    location.href = "/";
+    location.href = "/app";
     return;
   }
   const { Amplify } = await import("aws-amplify");
