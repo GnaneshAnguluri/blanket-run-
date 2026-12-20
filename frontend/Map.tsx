@@ -164,6 +164,13 @@ export default function WinterMap({
         return true;
       });
 
+    const centerLat =
+      sitesWithPos.reduce((sum, entry) => sum + entry.point[0], 0) /
+      Math.max(1, sitesWithPos.length);
+    const centerLng =
+      sitesWithPos.reduce((sum, entry) => sum + entry.point[1], 0) /
+      Math.max(1, sitesWithPos.length);
+
     for (let i = 0; i < sitesWithPos.length; i++) {
       const { x, point } = sitesWithPos[i];
       const status = x.status ?? "active";
@@ -194,29 +201,24 @@ export default function WinterMap({
         label.appendChild(badge);
       }
 
-      const direction: L.Direction = x.name.includes("Seva Centre")
-        ? "top"
-        : x.name.includes("Lajpat")
-          ? "top"
-          : x.name.includes("Green Park")
+      const dLat = point[0] - centerLat;
+      const dLng = point[1] - centerLng;
+      const direction: L.Direction =
+        Math.abs(dLng) > Math.abs(dLat) * 1.1
+          ? dLng < 0
             ? "left"
-            : x.name.includes("Hauz Khas")
-              ? "left"
-              : x.name.includes("Udaan")
-                ? "left"
-                : x.name.includes("Savera")
-                  ? "bottom"
-                  : x.name.includes("Asha Night")
-                    ? "bottom"
-                    : i % 2 === 0
-                      ? "bottom"
-                      : "top";
+            : "right"
+          : dLat >= 0
+            ? "top"
+            : "bottom";
       const offset: L.PointExpression =
         direction === "top"
           ? [0, -14]
-          : direction === "left"
-            ? [-16, 0]
-            : [0, 12];
+          : direction === "bottom"
+            ? [0, 12]
+            : direction === "left"
+              ? [-16, 0]
+              : [16, 0];
 
       const marker = L.marker(point, {
         title: status === "active" ? x.name : `${x.name} (${status})`,

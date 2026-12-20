@@ -142,6 +142,28 @@ function readTimeSeries(obj: Record<string, unknown>, section: string, ok: (v: u
   return obj.time.map((item, i) => (ok(item) ? item : fail(`Invalid timestamp at ${section}.time[${i}]`)));
 }
 
+const FIELD_RANGES: Record<string, [number, number]> = {
+  temperature_2m: [-90, 65],
+  temperature_2m_min: [-90, 65],
+  temperature_2m_max: [-90, 65],
+  apparent_temperature: [-110, 75],
+  apparent_temperature_min: [-110, 75],
+  apparent_temperature_max: [-110, 75],
+  dew_point_2m: [-100, 60],
+  relative_humidity_2m: [0, 100],
+  precipitation_probability_max: [0, 100],
+  wind_speed_10m: [0, 500],
+  wind_speed_10m_max: [0, 500],
+  wind_gusts_10m_max: [0, 500],
+};
+
+function assertRange(val: number, key: string, label: string): void {
+  const range = FIELD_RANGES[key];
+  if (range && (val < range[0] || val > range[1])) {
+    fail(`Out-of-range value at ${label}: ${val}`);
+  }
+}
+
 function readSeriesGroup<K extends string>(
   obj: Record<string, unknown>,
   keys: readonly K[],
@@ -160,7 +182,10 @@ function readSeriesGroup<K extends string>(
         nulls += 1;
         return null;
       }
-      if (typeof item === "number" && Number.isFinite(item)) return item;
+      if (typeof item === "number" && Number.isFinite(item)) {
+        assertRange(item, key, `${section}.${key}[${i}]`);
+        return item;
+      }
       return fail(`Invalid numeric entry at ${section}.${key}[${i}]`);
     });
   }
@@ -209,6 +234,7 @@ export function validateOpenMeteoPayload(raw: unknown): ValidatedOpenMeteoPayloa
     for (const key of CURRENT_VARIABLES) {
       const val = readNullableNum(raw.current[key], `current.${key}`);
       if (val === null) nullCount += 1;
+      else assertRange(val, key, `current.${key}`);
       cVals[key] = val;
     }
     current = { time: raw.current.time, interval, ...cVals };
@@ -217,12 +243,14 @@ export function validateOpenMeteoPayload(raw: unknown): ValidatedOpenMeteoPayloa
   assertUnits(raw.daily_units, DAILY_UNITS, "daily_units");
   if (!isRecord(raw.daily)) fail("Missing or invalid daily object");
   const dailyTime = readTimeSeries(raw.daily, "daily", isValidDate);
+  if (dailyTime.length === 0) fail("Empty daily.time array");
   const dailyGroup = readSeriesGroup(raw.daily, DAILY_VARIABLES, dailyTime.length, "daily");
   nullCount += dailyGroup.nulls;
 
   assertUnits(raw.hourly_units, HOURLY_UNITS, "hourly_units");
   if (!isRecord(raw.hourly)) fail("Missing or invalid hourly object");
   const hourlyTime = readTimeSeries(raw.hourly, "hourly", (v): v is string => isValidTime(v, HOURLY_RE));
+  if (hourlyTime.length === 0) fail("Empty hourly.time array");
   const hourlyGroup = readSeriesGroup(raw.hourly, HOURLY_VARIABLES, hourlyTime.length, "hourly");
   nullCount += hourlyGroup.nulls;
 

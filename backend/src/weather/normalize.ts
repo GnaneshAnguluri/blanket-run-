@@ -30,6 +30,9 @@ export function roundGridCoord(
   lng: number,
   deg = 0.02,
   forecastDays = 7,
+  overnightStartHour = 20,
+  overnightEndHour = 7,
+  exposureBelowC = 10,
 ): { lat: number; lng: number; gridKey: string } {
   const safeDeg = Number.isFinite(deg) && deg > 0 ? deg : 0.02;
   const fracPart = safeDeg.toFixed(6).replace(/0+$/, "").split(".")[1] ?? "";
@@ -49,7 +52,16 @@ export function roundGridCoord(
   const days = Number.isFinite(forecastDays)
     ? clamp(Math.trunc(forecastDays), 1, 16)
     : 7;
-  const gridKey = `${normLat.toFixed(decimals)}:${normLng.toFixed(decimals)}:${days}d`;
+  const startH = Number.isFinite(overnightStartHour)
+    ? clamp(Math.trunc(overnightStartHour), 0, 23)
+    : 20;
+  const endH = Number.isFinite(overnightEndHour)
+    ? clamp(Math.trunc(overnightEndHour), 0, 23)
+    : 7;
+  const expC = Number.isFinite(exposureBelowC)
+    ? Math.round(exposureBelowC * 10) / 10
+    : 10;
+  const gridKey = `${normLat.toFixed(decimals)}:${normLng.toFixed(decimals)}:${days}d:${startH}-${endH}:t${expC}`;
   return { lat: normLat, lng: normLng, gridKey };
 }
 

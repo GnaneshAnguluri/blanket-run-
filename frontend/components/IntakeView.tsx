@@ -16,6 +16,7 @@ import {
   weights,
 } from "../../packages/shared";
 import { local } from "../api";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { ConfirmDialog, EmptyState, FilterBar, HistoryButton, HistoryDrawer, PhotoButton, SearchInput, Select, StatusBadge, values } from "./Shared";
 import { LotEditModal } from "./LotEditModal";
@@ -25,7 +26,7 @@ export function IntakeView({
   person,
   busy,
   submit,
-  t,
+  t: _t,
 }: {
   s: State;
   person: Person;
@@ -33,6 +34,7 @@ export function IntakeView({
   submit: SubmitFn;
   t: (a: string, b: string) => string;
 }) {
+  const { t, hi, itemName, sizeName, statusName } = useI18n();
   const privileged = person.role === "admin" || person.role === "coordinator";
   const assigned = userSiteIds(person);
   const activePoints = useMemo(
@@ -66,6 +68,19 @@ export function IntakeView({
   const locationName = (id: string) => site(s, id)?.name || id;
   const canManageLot = (l: Lot) => privileged || assigned.includes(l.site);
 
+  const itemOptions = useMemo(
+    () => Object.keys(weights).map((k) => ({ value: k, label: itemName(k) })),
+    [itemName],
+  );
+  const sizeOptions = useMemo(
+    () => sizes.map((k) => ({ value: k, label: sizeName(k) })),
+    [sizeName],
+  );
+  const conditionOptions = useMemo(
+    () => conditions.map((k) => ({ value: k, label: statusName(k) })),
+    [statusName],
+  );
+
   const visibleLots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return s.lots.filter((l) => {
@@ -86,12 +101,15 @@ export function IntakeView({
     <div className="grid two">
       <article className="no-print">
         <div className="panel-header">
-          <h2>Log a donation</h2>
+          <h2>{t("Log a donation", "दान दर्ज करें")}</h2>
         </div>
         {!activePoints.length ? (
           <EmptyState
-            title="No active collection points assigned"
-            description="Ask an administrator or coordinator to assign an active collection point to your account."
+            title={t("No active collection points assigned", "कोई सक्रिय संग्रह केंद्र निर्दिष्ट नहीं है")}
+            description={t(
+              "Ask an administrator or coordinator to assign an active collection point to your account.",
+              "किसी प्रशासक या समन्वयक से अपने खाते में एक सक्रिय संग्रह केंद्र जोड़ने के लिए कहें।",
+            )}
           />
         ) : (
           <form
@@ -100,7 +118,7 @@ export function IntakeView({
               if (bundleInvalid) return;
               const form = e.currentTarget;
               const f = values(form);
-              await submit(
+              const ok = await submit(
                 "intake",
                 {
                   ...f,
@@ -112,12 +130,14 @@ export function IntakeView({
                 },
                 form,
               );
-              setIntakeQty(10);
-              setBundleSize(10);
+              if (ok) {
+                setIntakeQty(10);
+                setBundleSize(10);
+              }
             }}
           >
             <label>
-              Collection point
+              {t("Collection point", "संग्रह केंद्र")}
               <select name="site" required>
                 {activePoints.map((x) => (
                   <option key={x.id} value={x.id}>
@@ -127,33 +147,47 @@ export function IntakeView({
               </select>
             </label>
             <div className="pair">
-              <Select name="item" label={t("Item", "वस्तु")} options={Object.keys(weights)} />
-              <Select name="size" label="Size" options={sizes} />
+              <Select name="item" label={t("Item", "वस्तु")} options={itemOptions} />
+              <Select name="size" label={t("Size", "आकार")} options={sizeOptions} />
               <Select name="warmth" label={t("Warmth", "गर्माहट")} value={4} options={["1", "2", "3", "4", "5"]} />
               <label>
                 {t("Quantity", "मात्रा")}
                 <input type="number" name="qty" min={1} max={10000} value={intakeQty} onChange={(e) => setIntakeQty(Number(e.target.value))} required />
               </label>
-              <Select name="condition" label="Condition" options={conditions} />
+              <Select name="condition" label={t("Condition", "स्थिति")} options={conditionOptions} />
               <label>
-                Bundle size
+                {t("Bundle size", "बंडल आकार")}
                 <input type="number" min={1} max={10000} value={bundleSize} onChange={(e) => setBundleSize(Number(e.target.value))} name="bundle" required />
               </label>
             </div>
             <small className={bundleInvalid ? "text-danger" : ""}>
               {bundleInvalid
-                ? "Adjust quantity or bundle size to create between 1 and 60 bundles."
-                : `Creates ${bundleCount} bundle${bundleCount === 1 ? "" : "s"}`}
+                ? t(
+                    "Adjust quantity or bundle size to create between 1 and 60 bundles.",
+                    "1 से 60 बंडल बनाने के लिए मात्रा या बंडल आकार समायोजित करें।",
+                  )
+                : hi
+                  ? `${bundleCount} बंडल बनेंगे`
+                  : `Creates ${bundleCount} bundle${bundleCount === 1 ? "" : "s"}`}
             </small>
             <div className="pair">
-              <label>Source / drive (optional)<input name="source" maxLength={120} placeholder="Neighborhood winter drive" /></label>
-              <label>Notes (optional)<input name="notes" maxLength={500} placeholder="Handling note" /></label>
+              <label>
+                {t("Source / drive (optional)", "स्रोत / अभियान (वैकल्पिक)")}
+                <input name="source" maxLength={120} placeholder={t("Neighborhood winter drive", "मोहल्ला सर्दी अभियान")} />
+              </label>
+              <label>
+                {t("Notes (optional)", "टिप्पणी (वैकल्पिक)")}
+                <input name="notes" maxLength={500} placeholder={t("Handling note", "संभालने की टिप्पणी")} />
+              </label>
             </div>
             {!local && (
-              <label>Optional photo (JPEG/PNG under 5 MB)<input name="photo" type="file" accept="image/*" /></label>
+              <label>
+                {t("Optional photo (JPEG/PNG under 5 MB)", "वैकल्पिक फ़ोटो (5 MB से कम JPEG/PNG)")}
+                <input name="photo" type="file" accept="image/*" />
+              </label>
             )}
             <button className="primary" disabled={busy || bundleInvalid}>
-              Create bundles
+              {t("Create bundles", "बंडल बनाएँ")}
             </button>
           </form>
         )}
@@ -162,21 +196,26 @@ export function IntakeView({
       <article className="labels">
         <div className="panel-header">
           <h2>
-            Inventory & bag labels <span className="count-pill">{visibleLots.length}</span>
+            {t("Inventory & bag labels", "भंडार और बैग लेबल")}{" "}
+            <span className="count-pill">{visibleLots.length}</span>
           </h2>
           <button type="button" className="no-print" onClick={() => print()}>
-            <Printer /> Print
+            <Printer /> {t("Print", "प्रिंट करें")}
           </button>
         </div>
 
         <FilterBar>
-          <SearchInput value={search} onChange={setSearch} placeholder="Search lots..." />
-          <div className="tabs" role="tablist" aria-label="Lot filter">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder={t("Search lots...", "लॉट खोजें...")}
+          />
+          <div className="tabs" role="tablist" aria-label={t("Lot filter", "लॉट फ़िल्टर")}>
             {(
               [
-                ["instock", "In stock"],
-                ["active", "All active"],
-                ["archived", "Archived"],
+                ["instock", t("In stock", "उपलब्ध भंडार")],
+                ["active", t("All active", "सभी सक्रिय")],
+                ["archived", t("Archived", "संग्रहीत")],
               ] as const
             ).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={lotFilter === id} className={lotFilter === id ? "tab active" : "tab"} onClick={() => setLotFilter(id)}>
@@ -187,7 +226,9 @@ export function IntakeView({
         </FilterBar>
 
         <div className="stack-sm mt-12">
-          {!visibleLots.length && <EmptyState title="No lots match this filter" />}
+          {!visibleLots.length && (
+            <EmptyState title={t("No lots match this filter", "इस फ़िल्टर से कोई लॉट मेल नहीं खाता")} />
+          )}
           {visibleLots.map((l) => {
             const x = stock(s, l);
             const isArchived = !isActiveLot(l);
@@ -196,46 +237,48 @@ export function IntakeView({
               <section className="op-item" key={l.id}>
                 <div className="between">
                   <b>
-                    {l.item} x {x.left}
+                    {itemName(l.item)} x {x.left}
                   </b>
                   <div className="row">
-                    <StatusBadge label={l.condition} />
-                    {isArchived && <StatusBadge label="archived" />}
+                    <StatusBadge label={statusName(l.condition)} tone={l.condition} />
+                    {isArchived && <StatusBadge label={statusName("archived")} tone="archived" />}
                   </div>
                 </div>
                 <small>
-                  {locationName(l.site)} · {l.size} · Warmth {l.warmth} · {l.id}
+                  {locationName(l.site)} · {sizeName(l.size)} · {t("Warmth", "गर्माहट")} {l.warmth} · {l.id}
                 </small>
                 <small className="tabular">
-                  {x.reserved} reserved · {x.moving} moving · {x.delivered} delivered (total {l.qty})
+                  {hi
+                    ? `${x.reserved} आरक्षित · ${x.moving} मार्ग में · ${x.delivered} वितरित (कुल ${l.qty})`
+                    : `${x.reserved} reserved · ${x.moving} moving · ${x.delivered} delivered (total ${l.qty})`}
                 </small>
                 {(l.source || l.notes) && (
                   <small>
-                    {l.source ? `Source: ${l.source}` : ""}
+                    {l.source ? `${t("Source", "स्रोत")}: ${l.source}` : ""}
                     {l.source && l.notes ? " · " : ""}
-                    {l.notes ? `Notes: ${l.notes}` : ""}
+                    {l.notes ? `${t("Notes", "टिप्पणी")}: ${l.notes}` : ""}
                   </small>
                 )}
                 <div className="row mt-4">
                   <QRCodeSVG value={l.id} size={44} marginSize={2} />
-                  <PhotoButton photoKey={l.photo} title={`Lot ${l.id}`} />
+                  <PhotoButton photoKey={l.photo} title={`${t("Lot", "लॉट")} ${l.id}`} />
                   {allowed && !isArchived && l.condition === "Needs wash" && (
                     <button type="button" className="sm" disabled={busy} onClick={() => submit("wash", { lot: l.id })}>
-                      Mark washed
+                      {t("Mark washed", "धोया गया चिह्नित करें")}
                     </button>
                   )}
                   {allowed && !isArchived && (
                     <button type="button" className="sm no-print" disabled={busy} onClick={() => setEditingLot(l)}>
-                      <Edit3 /> Edit
+                      <Edit3 /> {t("Edit", "संपादित करें")}
                     </button>
                   )}
                   {allowed && !isArchived && x.incoming === 0 && (
                     <button type="button" className="sm danger no-print" disabled={busy} onClick={() => setArchiveLot(l)}>
-                      <Archive /> Archive
+                      <Archive /> {t("Archive", "संग्रहीत करें")}
                     </button>
                   )}
                   <span className="no-print">
-                    <HistoryButton onClick={() => setHistoryLot({ title: `Lot history - ${l.id}`, entries: l.history })} />
+                    <HistoryButton onClick={() => setHistoryLot({ title: `${t("Lot history", "लॉट इतिहास")} - ${l.id}`, entries: l.history })} />
                   </span>
                 </div>
               </section>
@@ -250,16 +293,21 @@ export function IntakeView({
 
       {archiveLot && (
         <ConfirmDialog
-          title={`Archive lot ${archiveLot.id}`}
-          description={`Archive ${archiveLot.item} lot ${archiveLot.id}? Archived lots are excluded from matching and intake edits.`}
-          confirmLabel="Archive lot"
+          title={hi ? `लॉट ${archiveLot.id} संग्रहीत करें` : `Archive lot ${archiveLot.id}`}
+          description={
+            hi
+              ? `${itemName(archiveLot.item)} लॉट ${archiveLot.id} संग्रहीत करें? संग्रहीत लॉट मिलान और संपादन से बाहर रखे जाते हैं।`
+              : `Archive ${archiveLot.item} lot ${archiveLot.id}? Archived lots are excluded from matching and intake edits.`
+          }
+          confirmLabel={t("Archive lot", "लॉट संग्रहीत करें")}
           danger
           requireReason="required"
           busy={busy}
           onCancel={() => setArchiveLot(null)}
           onConfirm={async (reason) => {
-            await submit("lot_archive", { lot: archiveLot.id, reason });
-            setArchiveLot(null);
+            if (await submit("lot_archive", { lot: archiveLot.id, reason })) {
+              setArchiveLot(null);
+            }
           }}
         />
       )}

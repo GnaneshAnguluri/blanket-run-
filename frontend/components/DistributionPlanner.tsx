@@ -4,10 +4,12 @@ import {
   clean,
   demand,
   distance,
+  effectiveNeedPriority,
   isActiveSite,
   isOpenNeed,
   stock,
 } from "../../packages/shared";
+import { useI18n } from "../i18n/context";
 import { EmptyState, StatusBadge } from "./Shared";
 
 type PlannerSuggestion = {
@@ -40,6 +42,7 @@ const PRIORITY_RANK: Record<string, number> = {
  * Never allocates, reserves, dispatches, or creates claims automatically.
  */
 export function DistributionPlanner({ s }: { s: State }) {
+  const { t, hi, itemName, statusName } = useI18n();
   const suggestions = useMemo<PlannerSuggestion[]>(() => {
     const activePoints = s.sites.filter(
       (x) => x.kind === "point" && isActiveSite(x),
@@ -51,7 +54,8 @@ export function DistributionPlanner({ s }: { s: State }) {
       .filter((n) => isOpenNeed(n) && demand(s, n).gap > 0)
       .sort(
         (a, b) =>
-          (PRIORITY_RANK[b.priority] || 0) - (PRIORITY_RANK[a.priority] || 0) ||
+          (PRIORITY_RANK[effectiveNeedPriority(s, b)] || 0) -
+            (PRIORITY_RANK[effectiveNeedPriority(s, a)] || 0) ||
           demand(s, b).gap - demand(s, a).gap,
       );
 
@@ -79,22 +83,34 @@ export function DistributionPlanner({ s }: { s: State }) {
         .sort((a, b) => (a.dist ?? 9999) - (b.dist ?? 9999) || b.avail - a.avail);
 
       const best = candidateLots[0] ?? null;
+      const effectivePriority = effectiveNeedPriority(s, n);
       const reasons: string[] = [
-        `${n.priority} request with ${d.gap} ${n.item} still short (${d.incoming} incoming).`,
+        hi
+          ? `${statusName(effectivePriority)} अनुरोध: ${d.gap} ${itemName(n.item)} की कमी (${d.incoming} आ रहा है)।`
+          : `${effectivePriority} request with ${d.gap} ${n.item} still short (${d.incoming} incoming).`,
       ];
       if (best) {
         const distNote =
-          best.dist !== null ? `${best.dist.toFixed(1)} km away` : "distance unavailable";
+          best.dist !== null
+            ? hi
+              ? `${best.dist.toFixed(1)} किमी दूर`
+              : `${best.dist.toFixed(1)} km away`
+            : t("distance unavailable", "दूरी उपलब्ध नहीं");
         reasons.push(
-          `Nearest usable lot ${best.l.id} at ${best.pt.name} has ${best.avail} unallocated (${distNote}).`,
+          hi
+            ? `निकटतम उपयोगी लॉट ${best.l.id} (${best.pt.name}) में ${best.avail} आवंटन-मुक्त इकाइयाँ (${distNote})।`
+            : `Nearest usable lot ${best.l.id} at ${best.pt.name} has ${best.avail} unallocated (${distNote}).`,
         );
       } else {
         reasons.push(
-          "No matching clean, unallocated stock found at active collection points.",
+          t(
+            "No matching clean, unallocated stock found at active collection points.",
+            "सक्रिय संग्रह केंद्रों पर कोई उपयुक्त स्वच्छ एवं आवंटन-मुक्त उपलब्ध भंडार नहीं मिला।",
+          ),
         );
       }
       if (sh.occupancy == null) {
-        reasons.push("Shelter occupancy not set.");
+        reasons.push(t("Shelter occupancy not set.", "आश्रय स्थल की उपस्थिति दर्ज नहीं है।"));
       }
 
       rows.push({
@@ -103,7 +119,7 @@ export function DistributionPlanner({ s }: { s: State }) {
         shelterName: sh.name,
         shelterWard: sh.ward,
         item: n.item,
-        priority: n.priority,
+        priority: effectivePriority,
         shortage: d.gap,
         incoming: d.incoming,
         occupancy: sh.occupancy ?? null,
@@ -116,39 +132,45 @@ export function DistributionPlanner({ s }: { s: State }) {
       });
     }
     return rows;
-  }, [s]);
+  }, [s, t, hi, itemName, statusName]);
 
   return (
     <article>
       <div className="panel-header">
         <div>
           <h2>
-            Relief distribution planner{" "}
+            {t("Relief distribution planner", "राहत वितरण योजनाकार")}{" "}
             <span className="count-pill">{suggestions.length}</span>
           </h2>
           <small className="mt-4">
-            Suggested transfers based on open shortages and nearby hub stock.
+            {t(
+              "Suggested transfers based on open shortages and nearby hub stock.",
+              "खुली कमियों और निकटतम संग्रह केंद्र के उपलब्ध भंडार पर आधारित सुझाए गए स्थानांतरण।",
+            )}
           </small>
         </div>
       </div>
 
       {!suggestions.length ? (
         <EmptyState
-          title="No unmet shortages found"
-          description="All active shelter requests are currently covered."
+          title={t("No unmet shortages found", "कोई अपूर्ण कमी नहीं मिली")}
+          description={t(
+            "All active shelter requests are currently covered.",
+            "सभी सक्रिय आश्रय स्थल अनुरोध वर्तमान में पूरे हैं।",
+          )}
         />
       ) : (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Shelter &amp; Request</th>
-                <th>Priority</th>
-                <th>Shortage / Incoming</th>
-                <th>Suggested Source Hub</th>
-                <th>Distance</th>
-                <th>Suggested Qty</th>
-                <th>Rationale</th>
+                <th>{t("Shelter & Request", "आश्रय स्थल और अनुरोध")}</th>
+                <th>{t("Priority", "प्राथमिकता")}</th>
+                <th>{t("Shortage / Incoming", "कमी / आ रहा है")}</th>
+                <th>{t("Suggested Source Hub", "सुझाया गया स्रोत केंद्र")}</th>
+                <th>{t("Distance", "दूरी")}</th>
+                <th>{t("Suggested Qty", "सुझाई गई मात्रा")}</th>
+                <th>{t("Rationale", "तर्क")}</th>
               </tr>
             </thead>
             <tbody>
@@ -157,30 +179,34 @@ export function DistributionPlanner({ s }: { s: State }) {
                   <td>
                     <b>{r.shelterName}</b>
                     <small>
-                      {r.shelterWard} · {r.item} ({r.needId})
+                      {r.shelterWard} · {itemName(r.item)} ({r.needId})
                     </small>
                   </td>
                   <td>
-                    <StatusBadge label={r.priority} />
+                    <StatusBadge label={statusName(r.priority)} tone={r.priority} />
                   </td>
                   <td className="tabular">
-                    <b>{r.shortage} short</b>
-                    <small>{r.incoming} incoming</small>
+                    <b>{hi ? `${r.shortage} कम` : `${r.shortage} short`}</b>
+                    <small>{hi ? `${r.incoming} आ रहा है` : `${r.incoming} incoming`}</small>
                   </td>
                   <td>
                     {r.sourceName ? (
                       <>
                         <b>{r.sourceName}</b>
                         <small>
-                          {r.sourceLotId} · {r.sourceAvailable} free
+                          {r.sourceLotId} · {hi ? `${r.sourceAvailable} मुक्त` : `${r.sourceAvailable} free`}
                         </small>
                       </>
                     ) : (
-                      <small className="text-warning">No matching stock</small>
+                      <small className="text-warning">{t("No matching stock", "कोई उपयुक्त भंडार नहीं")}</small>
                     )}
                   </td>
                   <td className="tabular">
-                    {r.distanceKm !== null ? `${r.distanceKm.toFixed(1)} km` : "Unavailable"}
+                    {r.distanceKm !== null
+                      ? hi
+                        ? `${r.distanceKm.toFixed(1)} किमी`
+                        : `${r.distanceKm.toFixed(1)} km`
+                      : t("Unavailable", "अनुपलब्ध")}
                   </td>
                   <td className="tabular">
                     <b>{r.suggestedQty > 0 ? r.suggestedQty : "-"}</b>

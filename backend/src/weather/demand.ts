@@ -23,26 +23,32 @@ function parseOccupancy(site: Site): number | null {
     : null;
 }
 
-export function calculateShelterBlanketDemand(
-  site: Site,
-  state: State,
-  risk: ColdRiskAssessment,
-  config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
-  now = Date.now(),
-): BlanketDemandRecommendation {
+export function computeOrgUsableBlanketStock(state: State): number {
   const activePointIds = new Set(
     state.sites
       .filter((s) => s.kind === "point" && isActiveSite(s))
       .map((s) => s.id),
   );
 
-  let currentUsableStock = 0;
+  let total = 0;
   for (const lot of state.lots) {
     if (lot.item !== "Blanket" || !clean(lot) || !activePointIds.has(lot.site)) {
       continue;
     }
-    currentUsableStock += Math.max(0, stock(state, lot).left);
+    total += Math.max(0, stock(state, lot).left);
   }
+  return total;
+}
+
+export function calculateShelterBlanketDemand(
+  site: Site,
+  state: State,
+  risk: ColdRiskAssessment,
+  config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
+  now = Date.now(),
+  precomputedOrgStock?: number,
+): BlanketDemandRecommendation {
+  const currentUsableStock = precomputedOrgStock ?? computeOrgUsableBlanketStock(state);
 
   let approvedDemand = 0;
   let reservedStock = 0;

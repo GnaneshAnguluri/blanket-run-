@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertCircle, Search } from "lucide-react";
+import { useI18n } from "../../i18n/context";
 
 export function StatusBadge({
   label,
@@ -8,11 +9,12 @@ export function StatusBadge({
   label: string;
   tone?: string;
 }) {
+  const { statusName } = useI18n();
   const key = (tone ?? label)
     .trim()
     .split(/\s+/)[0]
     .replace(/[^a-zA-Z0-9_-]/g, "");
-  return <span className={"chip " + key}>{label}</span>;
+  return <span className={"chip " + key}>{statusName(label)}</span>;
 }
 
 export const Chip = StatusBadge;
@@ -91,6 +93,7 @@ export function ErrorState({
   message: string;
   onRetry?: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="warning" role="alert">
       <div className="between">
@@ -100,7 +103,7 @@ export function ErrorState({
         </span>
         {onRetry && (
           <button type="button" className="sm" onClick={onRetry}>
-            Retry
+            {t("Retry", "पुनः प्रयास करें")}
           </button>
         )}
       </div>
@@ -109,8 +112,9 @@ export function ErrorState({
 }
 
 export function LoadingSkeleton({ rows = 3 }: { rows?: number }) {
+  const { t } = useI18n();
   return (
-    <div className="stack-sm" aria-busy="true" aria-label="Loading">
+    <div className="stack-sm" aria-busy="true" aria-label={t("Loading", "लोड हो रहा है")}>
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
@@ -125,7 +129,7 @@ export function LoadingSkeleton({ rows = 3 }: { rows?: number }) {
 export function SearchInput({
   value,
   onChange,
-  placeholder = "Search...",
+  placeholder,
   ariaLabel,
 }: {
   value: string;
@@ -133,6 +137,8 @@ export function SearchInput({
   placeholder?: string;
   ariaLabel?: string;
 }) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t("Search...", "खोजें...");
   return (
     <div className="search-input-wrap">
       <Search aria-hidden="true" />
@@ -140,8 +146,8 @@ export function SearchInput({
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        aria-label={ariaLabel || placeholder}
+        placeholder={resolvedPlaceholder}
+        aria-label={ariaLabel || resolvedPlaceholder}
       />
     </div>
   );

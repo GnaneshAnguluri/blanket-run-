@@ -11,3 +11,5 @@ test-results/
 .local/
 samconfig.toml
 *.pem
+Blanket-Run-UI-Exploration/
+*.zip

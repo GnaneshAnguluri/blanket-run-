@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 
-test.use({ launchOptions: { channel: "chrome" } });
+if (process.env.PW_CHANNEL) {
+  test.use({ launchOptions: { channel: process.env.PW_CHANNEL } });
+}
 
 const BASE_URL = "http://127.0.0.1:5185";
 
@@ -19,9 +21,36 @@ async function useLocalActor(page: Page, user: string, room: string) {
   }, user);
 }
 
+test("public homepage, auth routes, legacy redirects, and 404 map cleanly", async ({ page }) => {
+  await page.goto(BASE_URL + "/");
+  await expect(page.getByRole("heading", { name: "Warmth Begins With One Blanket." })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.goto(BASE_URL + "/login");
+  await expect(page.getByRole("heading", { name: /Choose demo profile|Sign in/ })).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.goto(BASE_URL + "/signup");
+  await expect(page.getByRole("heading", { name: "Create volunteer account" })).toBeVisible();
+  await expect(page).toHaveURL(/\/signup$/);
+
+  await page.goto(BASE_URL + "/invite");
+  await expect(page.getByRole("heading", { name: "Accept invitation" })).toBeVisible();
+  await expect(page).toHaveURL(/\/invite$/);
+
+  // Legacy path normalizes to canonical /app/route
+  await page.goto(BASE_URL + "/route");
+  await expect(page).toHaveURL(/\/app\/route$/);
+
+  // Unknown path renders honest 404
+  await page.goto(BASE_URL + "/does-not-exist");
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
 test("dispatch and lab", async ({ page }) => {
-  page.on("pageerror", (e) => console.error(e));
-  await page.goto(BASE_URL);
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e));
+  await page.goto(BASE_URL + "/app");
   await expect(page.getByText("Operations overview")).toBeVisible();
   await page.getByRole("button", { name: "Verify" }).click();
   await page.getByText("20 volunteers").click();
@@ -30,11 +59,12 @@ test("dispatch and lab", async ({ page }) => {
     page.getByText(/6 units redirected · 0 audit errors/),
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(BASE_URL + "/route");
+  await page.goto(BASE_URL + "/app/route");
   await expect(page.getByText("My stops")).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  expect(pageErrors, `Unexpected page errors: ${pageErrors.map((e) => e.message).join("; ")}`).toHaveLength(0);
 });
 
 test("intake, offline pickup, reconnect and verified delivery", async ({
@@ -57,7 +87,7 @@ test("intake, offline pickup, reconnect and verified delivery", async ({
   await page.addInitScript(() => {
     sessionStorage.user = "Karthik";
   });
-  await page.goto(BASE_URL + "/intake");
+  await page.goto(BASE_URL + "/app/intake");
   await page.getByRole("button", { name: "Create bundles" }).click();
   await expect(page.getByText(/Changes saved/)).toBeVisible();
 
@@ -66,7 +96,7 @@ test("intake, offline pickup, reconnect and verified delivery", async ({
   await page.evaluate(() => {
     sessionStorage.user = "Dev";
   });
-  await page.goto(BASE_URL + "/route");
+  await page.goto(BASE_URL + "/app/route");
   const firstClaimBtn = page
     .getByRole("button", { name: "Claim", exact: true })
     .first();
@@ -93,11 +123,11 @@ test("admin journey: Karthik accesses Users, Sites, and Audit verify", async ({
 }) => {
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "Karthik", room);
-  await page.goto(BASE_URL + "/users");
+  await page.goto(BASE_URL + "/app/users");
   await expect(page.getByText(/Karthik|Users/i).first()).toBeVisible();
-  await page.goto(BASE_URL + "/sites");
+  await page.goto(BASE_URL + "/app/sites");
   await expect(page.getByText(/Hauz Khas Hub|Sites/i).first()).toBeVisible();
-  await page.goto(BASE_URL + "/audit");
+  await page.goto(BASE_URL + "/app/audit");
   await expect(page.getByText(/Audit/i).first()).toBeVisible();
 });
 
@@ -106,9 +136,9 @@ test("coordinator journey: Ananya operates dashboard but /audit is restricted", 
 }) => {
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "Ananya", room);
-  await page.goto(BASE_URL);
+  await page.goto(BASE_URL + "/app");
   await expect(page.getByText(/Overview|Operations/i).first()).toBeVisible();
-  await page.goto(BASE_URL + "/audit");
+  await page.goto(BASE_URL + "/app/audit");
   await expect(page.getByText(/Access restricted/i)).toBeVisible();
 });
 
@@ -117,12 +147,12 @@ test("point manager journey: Vikram sees assigned points and /users is restricte
 }) => {
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "Vikram", room);
-  await page.goto(BASE_URL + "/intake");
+  await page.goto(BASE_URL + "/app/intake");
   await expect(
     page.locator("section").filter({ hasText: /Hauz Khas Hub|Green Park Depot/i }).first(),
   ).toBeVisible();
   await expect(page.locator("section", { hasText: "Lajpat Donation Desk" })).toHaveCount(0);
-  await page.goto(BASE_URL + "/users");
+  await page.goto(BASE_URL + "/app/users");
   await expect(page.getByText(/Access restricted/i)).toBeVisible();
 });
 
@@ -131,20 +161,20 @@ test("shelter staff journey: Meera sees assigned shelters and /intake is restric
 }) => {
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "Meera", room);
-  await page.goto(BASE_URL + "/shelter");
+  await page.goto(BASE_URL + "/app/shelters");
   await expect(
     page.locator("section").filter({ hasText: /Asha Night Shelter|Savera Home/i }).first(),
   ).toBeVisible();
   await expect(page.locator("section", { hasText: "Udaan House" })).toHaveCount(0);
   await expect(page.locator("section", { hasText: "Seva Centre" })).toHaveCount(0);
-  await page.goto(BASE_URL + "/intake");
+  await page.goto(BASE_URL + "/app/intake");
   await expect(page.getByText(/Access restricted/i)).toBeVisible();
 });
 
 test("suspended user journey sees blocked message", async ({ page }) => {
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "SuspendedUser", room);
-  await page.goto(BASE_URL);
+  await page.goto(BASE_URL + "/app");
   await expect(page.getByText(/suspended|revoked|blocked|Contact an administrator/i).first()).toBeVisible();
 });
 
@@ -154,7 +184,7 @@ test("mobile 390x844 has zero horizontal overflow across key routes", async ({
   const room = "lab-" + crypto.randomUUID();
   await useLocalActor(page, "Karthik", room);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const path of ["/", "/intake", "/route", "/shelter", "/sites", "/users", "/audit"]) {
+  for (const path of ["/", "/login", "/app", "/app/intake", "/app/route", "/app/shelters", "/app/sites", "/app/users", "/app/audit"]) {
     await page.goto(BASE_URL + path);
     await expect(page.locator("body")).toBeVisible();
     const scrollWidth = await page.evaluate(

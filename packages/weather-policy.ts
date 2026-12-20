@@ -84,10 +84,29 @@ export type MatchWeatherDecision = {
   explanation: string;
 };
 
+export const STALE_WEATHER_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+export function isWeatherRecordExpired(
+  record: ShelterWeatherRecord | undefined,
+  now = Date.now(),
+): boolean {
+  if (!record || record.freshness !== "stale") return false;
+  const ageBasis = record.lastSuccessAt ?? record.forecast?.fetchedAt;
+  return typeof ageBasis === "number" && now - ageBasis > STALE_WEATHER_EXPIRY_MS;
+}
+
 export function resolveShelterMinTemp(
   record: ShelterWeatherRecord | undefined,
   legacyGlobalLow: number | undefined,
+  now = Date.now(),
 ): ThermalResolution {
+  if (record && isWeatherRecordExpired(record, now)) {
+    return {
+      minTempC: null,
+      source: "none",
+      freshness: "stale",
+    };
+  }
   if (
     record &&
     (record.freshness === "fresh" || record.freshness === "stale") &&
@@ -144,8 +163,9 @@ export function evaluateMatchWeather(
   legacyGlobalLow: number | undefined,
   config: WeatherConfig = DEFAULT_WEATHER_CONFIG,
   itemCategory?: string,
+  now = Date.now(),
 ): MatchWeatherDecision {
-  const thermal = resolveShelterMinTemp(record, legacyGlobalLow);
+  const thermal = resolveShelterMinTemp(record, legacyGlobalLow, now);
   const policy = getItemThermalPolicy(itemCategory);
   const { warmthGateC, warmthMinScoreC } = config.coldThresholds;
   const coldGate =
@@ -175,8 +195,6 @@ export function evaluateMatchWeather(
       explanation = `${label} ${tempStr}; surplus reroute bypasses warmth gate.`;
     } else if (!eligible && coldGate) {
       explanation = `${label} ${tempStr} requires warmth >= 4 for new claims.`;
-    } else if (!policy.applyColdGate && thermal.minTempC <= warmthGateC) {
-      explanation = `${label} ${tempStr}; ${itemCategory} accessory exempt from warmth >= 4 gate (+${scoreBoost} priority).`;
     } else if (scoreBoostActive) {
       explanation = `${label} ${tempStr} adds +${scoreBoost} warmth priority.`;
     } else {

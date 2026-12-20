@@ -1,8 +1,10 @@
 import React, { useMemo } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { type State, active, isActiveLot } from "../../packages/shared";
+import { type PrincipalRole, type State, active, isActiveLot } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
+import { useI18n } from "../i18n/context";
 import { StatusBadge } from "./Shared";
+import { weatherStatusDescription } from "./ui/labels";
 
 type QualityIssue = {
   id: string;
@@ -21,11 +23,18 @@ export function DataQualityPanel({
   s,
   weatherSummary,
   onNavigate,
+  role,
 }: {
   s: State;
   weatherSummary: OrgWeatherSummary | null;
   onNavigate: (key: string) => void;
+  role?: PrincipalRole;
 }) {
+  const { t, hi, lang } = useI18n();
+  const canOpenSites = role === "admin" || role === "coordinator";
+  const canOpenRoute = role === "admin" || role === "coordinator" || role === "volunteer";
+  const canOpenIntake = role === "admin" || role === "coordinator" || role === "point_manager";
+
   const issues = useMemo<QualityIssue[]>(() => {
     const out: QualityIssue[] = [];
     for (const st of s.sites) {
@@ -33,9 +42,12 @@ export function DataQualityPanel({
         out.push({
           id: `coords-${st.id}`,
           entity: st.name,
-          problem: "Missing or invalid coordinates",
+          problem: t(
+            "Missing or invalid coordinates.",
+            "निर्देशांक अनुपलब्ध या अमान्य हैं।",
+          ),
           severity: "Critical",
-          actionLabel: "Fix in Sites",
+          actionLabel: canOpenSites ? t("Update site", "स्थल अद्यतन करें") : "",
           route: "sites",
         });
       }
@@ -43,9 +55,12 @@ export function DataQualityPanel({
         out.push({
           id: `occ-${st.id}`,
           entity: st.name,
-          problem: "Occupancy not set",
+          problem: t(
+            "Shelter occupancy has not been recorded.",
+            "आश्रय स्थल की उपस्थिति दर्ज नहीं की गई है।",
+          ),
           severity: "High",
-          actionLabel: "Set occupancy",
+          actionLabel: canOpenSites ? t("Record occupancy", "उपस्थिति दर्ज करें") : "",
           route: "sites",
         });
       }
@@ -56,9 +71,13 @@ export function DataQualityPanel({
         out.push({
           id: `wx-${v.siteId}`,
           entity: v.siteName,
-          problem: `Forecast ${v.weather.freshness} (${v.weather.providerStatus.replace(/_/g, " ")})`,
+          problem: weatherStatusDescription(
+            v.weather.freshness,
+            v.weather.providerStatus,
+            lang,
+          ),
           severity: v.weather.freshness === "invalid" ? "Critical" : "High",
-          actionLabel: "Open Weather",
+          actionLabel: t("Open Weather", "मौसम खोलें"),
           route: "weather",
         });
       }
@@ -70,10 +89,13 @@ export function DataQualityPanel({
     if (washCount > 0) {
       out.push({
         id: "lots-wash",
-        entity: `${washCount} lot${washCount === 1 ? "" : "s"}`,
-        problem: "Quarantined stock awaiting wash",
+        entity: hi ? `${washCount} बैच` : `${washCount} ${washCount === 1 ? "lot" : "lots"}`,
+        problem: t(
+          "Stock awaiting cleaning before dispatch.",
+          "वितरण से पहले भंडार धुलाई की प्रतीक्षा में है।",
+        ),
         severity: "Normal",
-        actionLabel: "Review Intake",
+        actionLabel: canOpenIntake ? t("Review Intake", "संग्रह जांचें") : "",
         route: "intake",
       });
     }
@@ -82,29 +104,39 @@ export function DataQualityPanel({
     if (surplusClaims.length > 0) {
       out.push({
         id: "claims-surplus",
-        entity: `${surplusClaims.length} run${surplusClaims.length === 1 ? "" : "s"}`,
-        problem: "Surplus items require redirection",
+        entity: hi
+          ? `${surplusClaims.length} फेरे`
+          : `${surplusClaims.length} ${surplusClaims.length === 1 ? "run" : "runs"}`,
+        problem: t(
+          "Surplus items require redirection.",
+          "अतिरिक्त वस्तुओं को पुनः निर्देशित करना आवश्यक है।",
+        ),
         severity: "Critical",
-        actionLabel: "Open My route",
+        actionLabel: canOpenRoute ? t("Open route", "मार्ग खोलें") : "",
         route: "route",
       });
     }
 
     return out;
-  }, [s, weatherSummary]);
+  }, [s, weatherSummary, canOpenSites, canOpenRoute, canOpenIntake, hi, lang, t]);
 
   return (
     <article className="stack-sm">
       <div className="between">
         <h2>
-          Data quality &amp; alert centre{" "}
+          {t("Data quality & alert centre", "डेटा गुणवत्ता व अलर्ट केंद्र")}{" "}
           <span className="count-pill">{issues.length}</span>
         </h2>
       </div>
       {issues.length === 0 ? (
         <div className="notice row">
           <CheckCircle2 aria-hidden="true" />
-          <span>No data quality warnings or urgent alerts detected.</span>
+          <span>
+            {t(
+              "No data quality warnings or urgent alerts detected.",
+              "कोई डेटा गुणवत्ता चेतावनी या आवश्यक अलर्ट नहीं मिला।",
+            )}
+          </span>
         </div>
       ) : (
         <div className="stack-sm">
@@ -116,13 +148,15 @@ export function DataQualityPanel({
                   <b>{item.entity}</b>
                   <StatusBadge label={item.severity} />
                 </div>
-                <button
-                  type="button"
-                  className="sm"
-                  onClick={() => onNavigate(item.route)}
-                >
-                  {item.actionLabel}
-                </button>
+                {item.actionLabel && (
+                  <button
+                    type="button"
+                    className="sm"
+                    onClick={() => onNavigate(item.route)}
+                  >
+                    {item.actionLabel}
+                  </button>
+                )}
               </div>
               <small>{item.problem}</small>
             </div>

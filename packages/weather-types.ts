@@ -258,6 +258,7 @@ export type OrgWeatherSummary = {
     criticalCount: number;
     highCount: number;
     lastRefreshAt: number | null;
+    orgUsableBlanketStock: number;
   };
   metrics?: WeatherMetricsSnapshot;
 };

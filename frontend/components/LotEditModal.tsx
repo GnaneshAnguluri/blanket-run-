@@ -6,6 +6,7 @@ import {
   sizes,
   stock,
 } from "../../packages/shared";
+import { useI18n } from "../i18n/context";
 import type { SubmitFn } from "./AdminViews";
 import { Modal, Select, values } from "./Shared";
 
@@ -22,16 +23,22 @@ export function LotEditModal({
   submit: SubmitFn;
   onClose: () => void;
 }) {
+  const { t, sizeName, statusName } = useI18n();
   const st = stock(s, lot);
+  const conditionOpts = (st.incoming > 0 ? ["New", "Good"] : conditions).map(
+    (c) => ({ value: c, label: statusName(c) }),
+  );
+  const sizeOpts = sizes.map((z) => ({ value: z, label: sizeName(z) }));
+
   return (
-    <Modal title={`Correct lot - ${lot.id}`} onClose={onClose}>
+    <Modal title={`${t("Correct lot", "लॉट सुधारें")} - ${lot.id}`} onClose={onClose}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
           const f = values(e.currentTarget);
           const reason = String(f.reason || "").trim();
           if (!reason) return;
-          await submit("lot_update", {
+          const ok = await submit("lot_update", {
             lot: lot.id,
             qty: Number(f.qty),
             condition: f.condition,
@@ -41,12 +48,12 @@ export function LotEditModal({
             notes: String(f.notes || "").trim(),
             reason,
           });
-          onClose();
+          if (ok) onClose();
         }}
       >
         <div className="pair">
           <label>
-            Quantity (min {st.used})
+            {t(`Quantity (min ${st.used})`, `मात्रा (न्यूनतम ${st.used})`)}
             <input
               name="qty"
               type="number"
@@ -58,24 +65,24 @@ export function LotEditModal({
           </label>
           <Select
             name="condition"
-            label="Condition"
+            label={t("Condition", "स्थिति")}
             value={lot.condition}
-            options={st.incoming > 0 ? ["New", "Good"] : conditions}
+            options={conditionOpts}
           />
-          <Select name="size" label="Size" value={lot.size} options={sizes} />
+          <Select name="size" label={t("Size", "आकार")} value={lot.size} options={sizeOpts} />
           <Select
             name="warmth"
-            label="Warmth"
+            label={t("Warmth", "गर्माहट")}
             value={String(lot.warmth)}
             options={["1", "2", "3", "4", "5"]}
           />
         </div>
         <label>
-          Source
+          {t("Source", "स्रोत")}
           <input name="source" defaultValue={lot.source || ""} maxLength={120} />
         </label>
         <label>
-          Notes
+          {t("Notes", "टिप्पणी")}
           <textarea
             name="notes"
             rows={2}
@@ -84,17 +91,17 @@ export function LotEditModal({
           />
         </label>
         <label>
-          Correction reason (required)
+          {t("Correction reason (required)", "सुधार का कारण (आवश्यक)")}
           <textarea
             name="reason"
             rows={2}
             maxLength={300}
-            placeholder="Explain why this lot is being corrected"
+            placeholder={t("Explain why this lot is being corrected", "बताएँ कि इस लॉट में सुधार क्यों किया जा रहा है")}
             required
           />
         </label>
         <button className="primary" disabled={busy}>
-          Save correction
+          {t("Save correction", "सुधार सहेजें")}
         </button>
       </form>
     </Modal>

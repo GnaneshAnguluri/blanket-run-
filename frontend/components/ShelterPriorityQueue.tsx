@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { State } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
+import { useI18n } from "../i18n/context";
 import { riskSeverity } from "./weather/WeatherBadge";
 import {
   ShelterPriorityCard,
@@ -28,6 +29,7 @@ export function ShelterPriorityQueue({
   onPlanSupply?: () => void;
   onViewWeather?: () => void;
 }) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PriorityFilter>("all");
   const [sortBy, setSortBy] = useState<"shortage" | "weather" | "name">("shortage");
@@ -79,18 +81,18 @@ export function ShelterPriorityQueue({
     <div className="stack-sm">
       <div className="between">
         <h2>
-          Unified shelter priority queue{" "}
+          {t("Unified shelter priority queue", "एकीकृत आश्रय स्थल प्राथमिकता सूची")}{" "}
           <span className="count-pill">{items.length}</span>
         </h2>
         <select
-          aria-label="Sort priority queue"
+          aria-label={t("Sort priority queue", "प्राथमिकता सूची क्रमबद्ध करें")}
           style={{ width: "auto", minWidth: 160 }}
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as "shortage" | "weather" | "name")}
         >
-          <option value="shortage">Sort: Shortage</option>
-          <option value="weather">Sort: Weather risk</option>
-          <option value="name">Sort: Name</option>
+          <option value="shortage">{t("Sort: Shortage", "क्रम: कमी")}</option>
+          <option value="weather">{t("Sort: Weather risk", "क्रम: मौसम जोखिम")}</option>
+          <option value="name">{t("Sort: Name", "क्रम: नाम")}</option>
         </select>
       </div>
 
@@ -98,16 +100,16 @@ export function ShelterPriorityQueue({
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Search shelters..."
+          placeholder={t("Search shelters...", "आश्रय स्थल खोजें...")}
         />
-        <div className="tabs" role="tablist" aria-label="Filter priority queue">
+        <div className="tabs" role="tablist" aria-label={t("Filter priority queue", "प्राथमिकता सूची फ़िल्टर करें")}>
           {(
             [
-              ["all", "All"],
-              ["critical", "Critical"],
-              ["high", "High"],
-              ["shortage", "Shortage"],
-              ["stale", "Data gaps"],
+              ["all", t("All", "सभी")],
+              ["critical", t("Critical", "गंभीर")],
+              ["high", t("High", "उच्च")],
+              ["shortage", t("Outstanding shortage", "बकाया कमी")],
+              ["stale", t("Missing or outdated data", "अधूरा या पुराना डेटा")],
             ] as const
           ).map(([k, lbl]) => (
             <button
@@ -126,8 +128,11 @@ export function ShelterPriorityQueue({
 
       {!items.length ? (
         <EmptyState
-          title="No shelters match this filter"
-          description="Try clearing search text or switching priority filters."
+          title={t("No shelters match this filter", "इस फ़िल्टर से कोई आश्रय स्थल मेल नहीं खाता")}
+          description={t(
+            "Try clearing search text or switching priority filters.",
+            "खोज पाठ हटाएं या प्राथमिकता फ़िल्टर बदलकर देखें।",
+          )}
         />
       ) : (
         <div className="grid two">

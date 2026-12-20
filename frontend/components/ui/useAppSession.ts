@@ -21,7 +21,11 @@ export function useAppSession(t: (a: string, b: string) => string) {
   const [message, setMessage] = useState("");
   const [pinNotice, setPinNotice] = useState<{ pin: string; label: string } | null>(null);
   const [inviteNotice, setInviteNotice] = useState<InviteNotice | null>(null);
-  const [auth, setAuth] = useState(local && location.pathname !== "/login");
+  const [auth, setAuth] = useState(() => {
+    if (!local) return false;
+    const p = location.pathname.replace(/\/+$/, "") || "/";
+    return p !== "/" && p !== "/home" && p !== "/welcome" && p !== "/login" && p !== "/signin" && p !== "/signup" && p !== "/invite";
+  });
   const [authError, setAuthError] = useState("");
   const [accessBanner, setAccessBanner] = useState("");
   const [pending, setPending] = useState<Awaited<ReturnType<typeof queue>>>([]);
@@ -98,25 +102,40 @@ export function useAppSession(t: (a: string, b: string) => string) {
 
   useEffect(() => {
     if (!auth) {
-      if (!local && location.pathname !== "/login") {
+      if (!local && location.pathname.startsWith("/app")) {
         login("", "", "").then(() => setAuth(true)).catch(() => {});
       }
       return;
     }
     saved().then((x) => x && setBoard((b) => b || x));
     refresh();
-    const timer = setInterval(() => refresh(false), 5000);
+    const timer = setInterval(() => {
+      if (!document.hidden) refresh(false);
+    }, 5000);
+    const onVisibility = () => {
+      if (!document.hidden) refresh(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     let socket: WebSocket | undefined;
     let reconnect: number | undefined;
+    let attempt = 0;
     let closed = false;
     const connect = async () => {
       if (!import.meta.env.VITE_WS_URL || local || closed) return;
-      const retry = () => { if (!closed) reconnect = window.setTimeout(connect, 10000); };
+      const retry = () => {
+        if (closed) return;
+        const base = Math.min(60000, 2000 * 2 ** attempt);
+        attempt = Math.min(attempt + 1, 6);
+        const delay = Math.round(base * (0.75 + Math.random() * 0.5));
+        reconnect = window.setTimeout(connect, delay);
+      };
       try {
         const { ticket } = await api<{ ticket: string }>("/api/socket");
         if (closed) return;
         socket = new WebSocket(import.meta.env.VITE_WS_URL + "?ticket=" + encodeURIComponent(ticket));
+        socket.onopen = () => { attempt = 0; };
         socket.onmessage = () => refresh(false);
+        socket.onerror = () => { socket?.close(); };
         socket.onclose = retry;
       } catch {
         retry();
@@ -131,15 +150,16 @@ export function useAppSession(t: (a: string, b: string) => string) {
       clearInterval(timer);
       clearTimeout(reconnect);
       socket?.close();
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onNet);
       window.removeEventListener("offline", onNet);
     };
   }, [auth, refresh]);
 
   const submit = useCallback(
-    async (op: string, fields: Record<string, unknown> = {}, form?: HTMLFormElement) => {
+    async (op: string, fields: Record<string, unknown> = {}, form?: HTMLFormElement): Promise<boolean> => {
       const cur = boardRef.current;
-      if (!cur || busy) return;
+      if (!cur || busy) return false;
       setBusy(true);
       setMessage("");
       const body: Action = { ...fields, op, version: cur.state.version };
@@ -189,10 +209,12 @@ export function useAppSession(t: (a: string, b: string) => string) {
           await refresh(false);
         }
         form?.reset();
+        return true;
       } catch (e: any) {
         if (e.status === 403) setAccessBanner(e.message || "Permission denied");
         setMessage(e.message || "Could not complete action");
         if (e.status === 409) await refresh(false);
+        return false;
       } finally {
         setBusy(false);
       }
@@ -202,11 +224,15 @@ export function useAppSession(t: (a: string, b: string) => string) {
 
   const discardFirstPending = useCallback(async () => {
     const list = await queue();
-    if (list[0]) await remove(list[0].key);
+    if (!list[0]) return;
+    if (!window.confirm(t("Discard the first queued offline action? This cannot be undone.", "क्या पहली ऑफ़लाइन कतारबद्ध कार्रवाई हटाएँ? इसे पूर्ववत नहीं किया जा सकता।"))) {
+      return;
+    }
+    await remove(list[0].key);
     pausedConflict.current = "";
     setConflict("");
     await refresh(true);
-  }, [refresh]);
+  }, [refresh, t]);
 
   return {
     board, online, message, setMessage, pinNotice, setPinNotice,

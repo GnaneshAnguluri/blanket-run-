@@ -72,6 +72,7 @@ const isPrivilegedRole = (role: Role) =>
   role === "admin" || role === "coordinator";
 
 const usernamePattern = /^[a-zA-Z0-9._-]{3,32}$/;
+const RESERVED_USERNAMES = new Set(["guest_demo"]);
 const emailSchema = z.email();
 
 function pushHistory(target: { history?: HistoryEntry[] }, entry: HistoryEntry) {
@@ -415,11 +416,11 @@ const input = z.object({
 function allocate(s: State, now: number) {
   for (const n of s.needs) {
     let extra = demand(s, n).extra;
-    const km = (c: Claim) =>
-      distance(
-        site(s, s.lots.find((l) => l.id === c.lot)!.site),
-        site(s, n.site),
-      );
+    const km = (c: Claim) => {
+      const lot = s.lots.find((l) => l.id === c.lot);
+      if (!lot) return 0;
+      return distance(site(s, lot.site), site(s, n.site));
+    };
     const ordered = s.claims
       .filter((c) => c.need === n.id && active(c))
       .sort(
@@ -1453,8 +1454,9 @@ export function change(
         "This is another volunteer's run.",
         403,
       );
-      const l = s.lots.find((x) => x.id === c.lot)!;
-      const n = s.needs.find((x) => x.id === c.need)!;
+      const l = s.lots.find((x) => x.id === c.lot);
+      const n = s.needs.find((x) => x.id === c.need);
+      requireThat(l && n, "Referenced lot or need not found.", 409);
       resource = c.id;
       detail += " · " + c.id + " · " + l.id;
       requireThat(
@@ -1642,6 +1644,11 @@ export function acceptInvitation(
     422,
   );
   requireThat(
+    !RESERVED_USERNAMES.has(username.toLowerCase()),
+    "That username is reserved.",
+    422,
+  );
+  requireThat(
     !s.users.some((u) => u.id === username),
     "Username is already taken.",
     409,
@@ -1693,6 +1700,7 @@ export function acceptInvitation(
   return { s, user, invitation: inv };
 }
 
+/** @deprecated Use `projectState` from `./projections.ts` for role-scoped reads. Retained for tests. */
 export function view(s: State, p: Person) {
   return {
     ...s,

@@ -12,14 +12,17 @@ import {
   type State,
   active,
   clean,
+  isActiveLot,
   site,
   stock,
   sum,
 } from "../../packages/shared";
 import type { OrgWeatherSummary } from "../../packages/weather-types";
 import { fetchWeather } from "../api";
+import { useI18n } from "../i18n/context";
 import WinterMap from "../Map";
 import type { SubmitFn } from "./AdminViews";
+import { AdminDashboard } from "./AdminDashboard";
 import { DataQualityPanel } from "./DataQualityPanel";
 import {
   PointManagerDashboard,
@@ -44,8 +47,9 @@ export function DashboardView({
   busy: boolean;
   submit: SubmitFn;
   onNavigate: (key: string) => void;
-  t: (a: string, b: string) => string;
+  t?: (a: string, b: string) => string;
 }) {
+  const { t, hi, itemName } = useI18n();
   const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
   const [weatherSummary, setWeatherSummary] = useState<OrgWeatherSummary | null>(null);
 
@@ -72,6 +76,7 @@ export function DashboardView({
     return (
       <ShelterDetailView
         s={s}
+        role={role}
         siteId={selectedShelterId}
         weatherView={wxView}
         onBack={() => setSelectedShelterId(null)}
@@ -96,13 +101,23 @@ export function DashboardView({
   if (role === "volunteer" && person) {
     return <VolunteerDashboard s={s} person={person} onNavigate={onNavigate} />;
   }
+  if (role === "admin") {
+    return (
+      <AdminDashboard
+        s={s}
+        weatherSummary={weatherSummary}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
-  // Admin & Coordinator dashboard
+  // Coordinator operational dashboard
   const runs = s.claims.filter(active);
   const moving = runs.filter((c) => c.status !== "Reserved");
   const alerts = runs.filter((c) => c.surplus);
+  const surplusTotal = sum(alerts, (c) => c.surplus);
   const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
-  const held = sum(s.lots, (l) => (l.condition === "Needs wash" ? l.qty : 0));
+  const held = sum(s.lots, (l) => (isActiveLot(l) && l.condition === "Needs wash" ? l.qty : 0));
   const delivered = sum(s.lots, (l) => stock(s, l).delivered);
   const locationName = (id: string) => site(s, id)?.name || id;
 
@@ -114,44 +129,45 @@ export function DashboardView({
             <AlertTriangle aria-hidden="true" />
             <span>
               <b>
-                {sum(alerts, (c) => c.surplus)} surplus{" "}
-                {sum(alerts, (c) => c.surplus) === 1 ? "item" : "items"} need redirection
+                {hi
+                  ? `${surplusTotal} अतिरिक्त वस्तुओं को पुनः निर्देशित करने की आवश्यकता है`
+                  : `${surplusTotal} surplus ${surplusTotal === 1 ? "item" : "items"} need redirection`}
               </b>{" "}
               ({alerts.map((c) => c.user).join(", ")})
             </span>
           </div>
           {isRunner && (
             <button type="button" className="sm" onClick={() => onNavigate("route")}>
-              Open My route <ArrowRight />
+              {t("Open My route", "मेरा मार्ग खोलें")} <ArrowRight />
             </button>
           )}
         </div>
       )}
 
       <div className="kpis">
-        <MetricSummary icon={Package} label="Available" value={available} sublabel="Clean hub items" tone="success" />
-        <MetricSummary icon={Shirt} label="Quarantined" value={held} sublabel="Awaiting wash" tone="warning" />
-        <MetricSummary icon={Truck} label="In transit" value={sum(moving, (c) => c.qty)} sublabel={plural(moving.length, "run")} tone="secondary" />
-        <MetricSummary icon={CheckCircle2} label="Delivered" value={delivered} sublabel="Verified items" tone="primary" />
+        <MetricSummary icon={Package} label={t("Available stock", "उपलब्ध भंडार")} value={available} sublabel={t("Clean collection centre inventory", "स्वच्छ संग्रह केंद्र भंडार")} tone="success" />
+        <MetricSummary icon={Shirt} label={t("Awaiting cleaning", "धुलाई की प्रतीक्षा में")} value={held} sublabel={t("Requires washing", "धुलाई आवश्यक है")} tone="warning" />
+        <MetricSummary icon={Truck} label={t("In transit", "मार्ग में")} value={sum(moving, (c) => c.qty)} sublabel={hi ? `${moving.length} सक्रिय फेरे` : plural(moving.length, "active run")} tone="secondary" />
+        <MetricSummary icon={CheckCircle2} label={t("Delivered stock", "वितरित भंडार")} value={delivered} sublabel={t("Received and verified", "प्राप्त और सत्यापित")} tone="primary" />
       </div>
 
       <ShelterPriorityQueue
         s={s}
         weatherSummary={weatherSummary}
         onSelectShelter={setSelectedShelterId}
-        onPlanSupply={() => onNavigate("analytics")}
+        onPlanSupply={() => onNavigate("distribution")}
         onViewWeather={() => onNavigate("weather")}
       />
 
       <div className="grid wide">
         <article className="mapbox">
           <div className="between">
-            <h2>Dispatch map</h2>
+            <h2>{t("Dispatch map", "वितरण मानचित्र")}</h2>
             <div className="map-legend">
-              <span><i className="legend-dot hub" />Hub</span>
-              <span><i className="legend-dot shelter" />Shelter</span>
-              <span><i className="legend-dot critical" />Critical</span>
-              <span><i className="legend-dot surplus" />Surplus</span>
+              <span><i className="legend-dot hub" />{t("Collection centre", "संग्रह केंद्र")}</span>
+              <span><i className="legend-dot shelter" />{t("Shelter", "आश्रय स्थल")}</span>
+              <span><i className="legend-dot critical" />{t("Critical", "गंभीर")}</span>
+              <span><i className="legend-dot surplus" />{t("Surplus", "अतिरिक्त")}</span>
             </div>
           </div>
           <WinterMap s={s} />
@@ -160,11 +176,11 @@ export function DashboardView({
         <article className="scroll-panel">
           <div className="panel-header">
             <h2>
-              Active runs <span className="count-pill">{runs.length}</span>
+              {t("Active runs", "सक्रिय फेरे")} <span className="count-pill">{runs.length}</span>
             </h2>
             {isRunner && (
               <button type="button" className="ghost sm" onClick={() => onNavigate("route")}>
-                My route
+                {t("My route", "मेरा मार्ग")}
               </button>
             )}
           </div>
@@ -175,19 +191,23 @@ export function DashboardView({
               return (
                 <section className="op-item" key={c.id}>
                   <div className="between">
-                    <b>{c.user} · {c.qty} {l?.item || "items"}</b>
+                    <b>{c.user} · {c.qty} {l ? itemName(l.item) : t("items", "वस्तुएँ")}</b>
                     <StatusBadge label={c.status} />
                   </div>
                   <small>
                     {l ? locationName(l.site) : c.lot} -&gt; {n ? locationName(n.site) : c.need}
                   </small>
                   {!!c.surplus && (
-                    <small className="text-danger">{c.surplus} surplus needs redirection</small>
+                    <small className="text-danger">
+                      {hi
+                        ? `${c.surplus} अतिरिक्त वस्तुओं का पुनर्निर्देशन आवश्यक`
+                        : `${c.surplus} surplus needs redirection`}
+                    </small>
                   )}
                 </section>
               );
             })}
-            {!runs.length && <EmptyState title="No pickups in progress" />}
+            {!runs.length && <EmptyState title={t("No pickups in progress", "अभी कोई पिकअप प्रगति पर नहीं है")} />}
           </div>
         </article>
       </div>
@@ -196,6 +216,7 @@ export function DashboardView({
         s={s}
         weatherSummary={weatherSummary}
         onNavigate={onNavigate}
+        role="coordinator"
       />
     </div>
   );

@@ -1,3 +1,4 @@
+import { isWeatherRecordExpired } from "../../../packages/weather-policy.ts";
 import {
   DEFAULT_WEATHER_CONFIG,
   type ColdRiskAssessment,
@@ -11,7 +12,6 @@ import {
 export const RISK_DISCLAIMER =
   "Operational planning indicator only; not a medical assessment or guarantee of shelter conditions.";
 
-const STALE_EXPIRY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 
 const WEATHER_CODE_NOTES: Array<[match: (c: number) => boolean, note: string]> = [
@@ -98,11 +98,8 @@ export function assessShelterColdRisk(
   }
 
   const forecast = record.forecast;
-  if (record.freshness === "stale") {
-    const ageBasis = record.lastSuccessAt ?? forecast.fetchedAt;
-    if (typeof ageBasis === "number" && now - ageBasis > STALE_EXPIRY_MS) {
-      return buildUnknown("stale", "Forecast expired beyond 24h; refresh required.", now);
-    }
+  if (isWeatherRecordExpired(record, now)) {
+    return buildUnknown("stale", "Forecast expired beyond 24h; refresh required.", now);
   }
 
   const firstTwoNights = forecast.overnightNights.slice(0, 2);

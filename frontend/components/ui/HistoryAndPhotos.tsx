@@ -2,20 +2,21 @@ import React, { useEffect, useState } from "react";
 import { History, Image as ImageIcon } from "lucide-react";
 import type { HistoryEntry } from "../../../packages/shared";
 import { fetchPhotoUrl } from "../../api";
+import { useI18n } from "../../i18n/context";
 import { EmptyState } from "./Primitives";
-import { formatDateTime } from "./FormFields";
 import { Modal } from "./Overlays";
 
-function formatDiffValue(v: unknown): string {
+function formatDiffValue(v: unknown, t: (en: string, hi: string) => string): string {
   if (v === undefined || v === null || v === "") return "-";
-  if (Array.isArray(v)) return v.length ? v.join(", ") : "none";
-  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : t("none", "कोई नहीं");
+  if (typeof v === "boolean") return v ? t("yes", "हाँ") : t("no", "नहीं");
   return String(v);
 }
 
 export function HistoryList({ entries }: { entries?: HistoryEntry[] }) {
+  const { t, formatLocaleDate } = useI18n();
   if (!entries?.length) {
-    return <EmptyState title="No recorded history yet" />;
+    return <EmptyState title={t("No recorded history yet", "अभी कोई इतिहास दर्ज नहीं है")} />;
   }
   const ordered = [...entries].sort((a, b) => b.time - a.time);
   return (
@@ -38,11 +39,18 @@ export function HistoryList({ entries }: { entries?: HistoryEntry[] }) {
           >
             <div className="between">
               <b>{entry.action.replace(/_/g, " ")}</b>
-              <small>{formatDateTime(entry.time)}</small>
+              <small>
+                {formatLocaleDate(entry.time, {
+                  day: "2-digit",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </small>
             </div>
-            <small>Actor: {entry.user}</small>
+            <small>{t("Actor", "कर्ता")}: {entry.user}</small>
             {entry.reason && (
-              <p className="history-reason">Reason: {entry.reason}</p>
+              <p className="history-reason">{t("Reason", "कारण")}: {entry.reason}</p>
             )}
             {keys.length > 0 && (
               <div className="history-diff">
@@ -50,8 +58,8 @@ export function HistoryList({ entries }: { entries?: HistoryEntry[] }) {
                   <div key={k} className="diff-row">
                     <span>{k}</span>
                     <small>
-                      {formatDiffValue(entry.before?.[k])} -&gt;{" "}
-                      {formatDiffValue(entry.after?.[k])}
+                      {formatDiffValue(entry.before?.[k], t)} -&gt;{" "}
+                      {formatDiffValue(entry.after?.[k], t)}
                     </small>
                   </div>
                 ))}
@@ -82,30 +90,34 @@ export function HistoryDrawer({
 
 export function HistoryButton({
   onClick,
-  label = "History",
+  label,
 }: {
   onClick: () => void;
   label?: string;
 }) {
+  const { t } = useI18n();
   return (
     <button type="button" className="sm" onClick={onClick}>
-      <History /> {label}
+      <History /> {label ?? t("History", "इतिहास")}
     </button>
   );
 }
 
 export function PhotoPreviewModal({
   photoKey,
-  title = "Photo preview",
+  title,
   onClose,
 }: {
   photoKey: string;
   title?: string;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t("Photo preview", "फ़ोटो पूर्वावलोकन");
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let activeReq = true;
@@ -116,7 +128,9 @@ export function PhotoPreviewModal({
         if (activeReq) setSrc(signedUrl);
       })
       .catch((e: Error) => {
-        if (activeReq) setError(e.message || "Could not load photo");
+        if (activeReq) {
+          setError(e.message || t("Could not load photo", "फ़ोटो लोड नहीं हो सकी"));
+        }
       })
       .finally(() => {
         if (activeReq) setLoading(false);
@@ -124,15 +138,22 @@ export function PhotoPreviewModal({
     return () => {
       activeReq = false;
     };
-  }, [photoKey]);
+  }, [photoKey, retryCount, t]);
 
   return (
-    <Modal title={title} onClose={onClose} wide>
+    <Modal title={resolvedTitle} onClose={onClose} wide>
       <div className="photo-frame">
-        {loading && <p>Loading photo...</p>}
-        {error && <div className="warning">{error}</div>}
+        {loading && <p>{t("Loading photo...", "फ़ोटो लोड हो रही है...")}</p>}
+        {error && (
+          <div className="warning between">
+            <span>{error}</span>
+            <button type="button" className="sm" onClick={() => setRetryCount((n) => n + 1)}>
+              {t("Retry", "पुनः प्रयास करें")}
+            </button>
+          </div>
+        )}
         {!loading && !error && src && (
-          <img src={src} alt={title} className="preview-img" />
+          <img src={src} alt={resolvedTitle} className="preview-img" />
         )}
       </div>
     </Modal>
@@ -142,18 +163,19 @@ export function PhotoPreviewModal({
 export function PhotoButton({
   photoKey,
   title,
-  label = "View photo",
+  label,
 }: {
   photoKey?: string;
   title?: string;
   label?: string;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   if (!photoKey) return null;
   return (
     <>
       <button type="button" className="sm" onClick={() => setOpen(true)}>
-        <ImageIcon /> {label}
+        <ImageIcon /> {label ?? t("View photo", "फ़ोटो देखें")}
       </button>
       {open && (
         <PhotoPreviewModal

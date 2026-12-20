@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
 import { type AuditCategory, type State } from "../../packages/shared";
 import { fetchAuditVerify } from "../api";
-import { EmptyState, FilterBar, SearchInput, StatusBadge, formatDateTime } from "./Shared";
+import { useI18n } from "../i18n/context";
+import { EmptyState, FilterBar, SearchInput, StatusBadge } from "./Shared";
 
 export function AuditView({ s }: { s: State }) {
+  const { t, hi, statusName, formatLocaleDate } = useI18n();
   const [filter, setFilter] = useState("");
   const [category, setCategory] = useState<"all" | AuditCategory>("all");
   const [verify, setVerify] = useState<{
@@ -14,21 +16,28 @@ export function AuditView({ s }: { s: State }) {
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const runVerify = useCallback(async () => {
     setVerifying(true);
     setVerifyError("");
     try {
-      setVerify(await fetchAuditVerify());
+      const res = await fetchAuditVerify();
+      if (mountedRef.current) setVerify(res);
     } catch (e: any) {
-      setVerifyError(e.message || "Could not verify ledger");
+      if (mountedRef.current) setVerifyError(e.message || "Could not verify ledger");
     } finally {
-      setVerifying(false);
+      if (mountedRef.current) setVerifying(false);
     }
   }, []);
 
   useEffect(() => {
-    runVerify();
+    void runVerify();
   }, [runVerify]);
 
   const filteredEvents = useMemo(() => {
@@ -67,24 +76,26 @@ export function AuditView({ s }: { s: State }) {
               <ShieldCheck />{" "}
               {verify
                 ? verify.errors.length
-                  ? `${verify.errors.length} invariant error(s)`
-                  : "All 6 checks passed"
-                : "Integrity check"}{" "}
+                  ? hi
+                    ? `${verify.errors.length} नियम त्रुटियाँ`
+                    : `${verify.errors.length} invariant error(s)`
+                  : t("All 6 checks passed", "सभी 6 जाँच सफल रहीं")
+                : t("Integrity check", "अखंडता जाँच")}{" "}
               <span className="count-pill">v{verify?.version ?? s.version}</span>
             </h2>
             {verify && (
               <small className="mt-4 tabular">
-                Last verified: {formatDateTime(verify.checkedAt)}
+                {t("Last verified", "अंतिम सत्यापन")}: {formatLocaleDate(verify.checkedAt, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
                 {verify.errors.length > 0 && ` · ${verify.errors.join(", ")}`}
               </small>
             )}
           </div>
           <div className="row">
             <button type="button" disabled={verifying} onClick={runVerify}>
-              {verifying ? "Verifying..." : "Verify integrity"}
+              {verifying ? t("Verifying...", "सत्यापन जारी...") : t("Verify integrity", "अखंडता सत्यापित करें")}
             </button>
             <button type="button" onClick={downloadSnapshot}>
-              <Download /> Download snapshot
+              <Download /> {t("Download snapshot", "स्नैपशॉट डाउनलोड करें")}
             </button>
           </div>
         </div>
@@ -94,35 +105,44 @@ export function AuditView({ s }: { s: State }) {
       <article>
         <div className="panel-header">
           <h2>
-            Audit events <span className="count-pill">{filteredEvents.length}</span>
+            {t("Audit events", "ऑडिट घटनाएँ")} <span className="count-pill">{filteredEvents.length}</span>
           </h2>
-          <div className="tabs" role="tablist" aria-label="Audit categories">
-            {(["all", "ops", "security"] as const).map((cat) => (
+          <div className="tabs" role="tablist" aria-label={t("Audit categories", "ऑडिट श्रेणियाँ")}>
+            {(
+              [
+                ["all", t("All", "सभी")],
+                ["ops", statusName("ops")],
+                ["security", statusName("security")],
+              ] as const
+            ).map(([cat, lbl]) => (
               <button key={cat} type="button" role="tab" aria-selected={category === cat} className={category === cat ? "tab active" : "tab"} onClick={() => setCategory(cat)}>
-                {cat === "all" ? "All" : cat === "ops" ? "Ops" : "Security"}
+                {lbl}
               </button>
             ))}
           </div>
         </div>
         <FilterBar>
-          <SearchInput value={filter} onChange={setFilter} placeholder="Search events, actor, or ID..." />
+          <SearchInput value={filter} onChange={setFilter} placeholder={t("Search events, actor, or ID...", "घटनाएँ, कर्ता या ID खोजें...")} />
         </FilterBar>
         <div className="audit-list mt-12">
-          {filteredEvents.map((x) => (
-            <section className="op-item" key={x.id}>
-              <div className="between">
-                <small className="tabular">
-                  {formatDateTime(x.time)} · {x.user}
-                  {x.resource ? ` · ${x.resource}` : ""}
-                </small>
-                <StatusBadge label={x.category ?? "ops"} />
-              </div>
-              <b>{x.detail}</b>
-              {x.reason && <small>Reason: {x.reason}</small>}
-            </section>
-          ))}
+          {filteredEvents.map((x) => {
+            const cat = x.category ?? "ops";
+            return (
+              <section className="op-item" key={x.id}>
+                <div className="between">
+                  <small className="tabular">
+                    {formatLocaleDate(x.time, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} · {x.user}
+                    {x.resource ? ` · ${x.resource}` : ""}
+                  </small>
+                  <StatusBadge label={statusName(cat)} tone={cat} />
+                </div>
+                <b>{x.detail}</b>
+                {x.reason && <small>{t("Reason", "कारण")}: {x.reason}</small>}
+              </section>
+            );
+          })}
         </div>
-        {!filteredEvents.length && <div className="mt-12"><EmptyState title="No matching audit events" /></div>}
+        {!filteredEvents.length && <div className="mt-12"><EmptyState title={t("No matching audit events", "कोई मेल खाने वाली ऑडिट घटना नहीं")} /></div>}
       </article>
     </div>
   );

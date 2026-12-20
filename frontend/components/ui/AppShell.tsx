@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ChevronRight,
   Languages,
@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import type { Person } from "../../../packages/shared";
 import { isGuest, local, logout } from "../../api";
-import { roleLabel } from "./FormFields";
+import { useI18n } from "../../i18n/context";
+import { ROLE_I18N, translateLookup } from "../../i18n/glossary";
 import { StatusBadge } from "./Primitives";
 import { ThemeToggleButton } from "./ThemeToggle";
 import { useTheme } from "./useTheme";
@@ -42,7 +43,7 @@ export function AppShell({
   person,
   assignedSiteCount,
   activeRunCount,
-  hi,
+  hi: hiProp,
   onToggleHi,
   online,
   lowTempC,
@@ -55,8 +56,8 @@ export function AppShell({
   person: Person;
   assignedSiteCount: number;
   activeRunCount: number;
-  hi: boolean;
-  onToggleHi: () => void;
+  hi?: boolean;
+  onToggleHi?: () => void;
   online: boolean;
   lowTempC?: number | null;
   children: React.ReactNode;
@@ -65,9 +66,24 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const { theme, toggleTheme } = useTheme();
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+  const i18n = useI18n();
+  const isHi = hiProp !== undefined ? hiProp : i18n.hi;
+  const effLang = isHi ? "hi" : "en";
+  const t = (en: string, hiText: string) => (isHi ? hiText : en);
+  const handleToggleLang = onToggleHi ?? i18n.toggleLang;
+  const displayRole = translateLookup(ROLE_I18N, person.role, effLang) || person.role;
+
   const visibleRoutes = routes.filter((r) => allowed[r.key]);
   const current = routes.find((r) => r.key === routeKey) || routes[0];
-  const scopeLabel = local ? "South Delhi" : person.scope;
+  const scopeLabel = local ? t("South Delhi", "दक्षिण दिल्ली") : person.scope;
   const userName = person.displayName || person.id;
 
   const groups: NavGroupKey[] = ["ops", "planning", "admin"];
@@ -90,7 +106,7 @@ export function AppShell({
 
       <aside
         className={`app-sidebar${menuOpen ? " open" : ""}${collapsed ? " collapsed" : ""}`}
-        aria-label="Primary navigation"
+        aria-label={t("Primary navigation", "मुख्य नेविगेशन")}
       >
         <div className="sidebar-head">
           <div className="brand-mark">
@@ -98,14 +114,14 @@ export function AppShell({
               <Snowflake />
             </span>
             <span className="brand-copy">
-              <span>Blanket Run</span>
-              <small>{local ? "Local Relief Demo" : scopeLabel}</small>
+              <span>{t("Blanket Run", "ब्लैंकेट रन")}</span>
+              <small>{local ? t("Local Relief Demo", "स्थानीय राहत डेमो") : scopeLabel}</small>
             </span>
           </div>
           <button
             type="button"
             className="sidebar-collapse-btn"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={collapsed ? t("Expand sidebar", "साइडबार फैलाएं") : t("Collapse sidebar", "साइडबार समेटें")}
             onClick={() => setCollapsed((c) => !c)}
           >
             {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
@@ -113,7 +129,7 @@ export function AppShell({
           <button
             type="button"
             className="sidebar-close-btn"
-            aria-label="Close menu"
+            aria-label={t("Close menu", "मेनू बंद करें")}
             onClick={() => setMenuOpen(false)}
           >
             <X />
@@ -132,7 +148,7 @@ export function AppShell({
             return (
               <div className="nav-group" key={g}>
                 <span className="nav-group-label">
-                  {hi ? GROUP_LABELS[g].hi : GROUP_LABELS[g].en}
+                  {isHi ? GROUP_LABELS[g].hi : GROUP_LABELS[g].en}
                 </span>
                 {items.map((r) => {
                   const Icon = r.icon;
@@ -143,11 +159,11 @@ export function AppShell({
                       key={r.key}
                       className={`nav-item${active ? " active" : ""}`}
                       aria-current={active ? "page" : undefined}
-                      title={collapsed ? (hi ? r.hi : r.label) : undefined}
+                      title={collapsed ? (isHi ? r.hi : r.label) : undefined}
                       onClick={() => navigate(r.key)}
                     >
                       <Icon />
-                      <span className="nav-label">{hi ? r.hi : r.label}</span>
+                      <span className="nav-label">{isHi ? r.hi : r.label}</span>
                       {r.key === "route" && activeRunCount > 0 && (
                         <em className="nav-badge">{activeRunCount}</em>
                       )}
@@ -164,27 +180,27 @@ export function AppShell({
             theme={theme}
             onToggle={toggleTheme}
             className="nav-item"
-            labelLight={hi ? "लाइट मोड" : "Light mode"}
-            labelDark={hi ? "डार्क मोड" : "Dark mode"}
+            labelLight={t("Light mode", "लाइट मोड")}
+            labelDark={t("Dark mode", "डार्क मोड")}
           />
           <button
             type="button"
             className="nav-item"
-            title={hi ? "Switch to English" : "Switch to Hindi"}
-            onClick={onToggleHi}
+            title={isHi ? "Switch to English" : "हिन्दी में बदलें"}
+            onClick={handleToggleLang}
           >
             <Languages />
-            <span className="nav-label">{hi ? "English" : "हिन्दी"}</span>
+            <span className="nav-label">{isHi ? "English" : "हिन्दी"}</span>
           </button>
           <button
             type="button"
             className="nav-item"
             onClick={logout}
-            title={local ? "Switch profile" : "Sign out"}
+            title={local ? t("Switch profile", "प्रोफ़ाइल बदलें") : t("Sign out", "साइन आउट")}
           >
             <LogOut />
             <span className="nav-label">
-              {local ? (hi ? "प्रोफ़ाइल बदलें" : "Switch profile") : hi ? "साइन आउट" : "Sign out"}
+              {local ? t("Switch profile", "प्रोफ़ाइल बदलें") : t("Sign out", "साइन आउट")}
             </span>
           </button>
           <div className="sidebar-user">
@@ -195,12 +211,14 @@ export function AppShell({
               <b>{userName}</b>
               <small>
                 {local
-                  ? roleLabel[person.role] || person.role
+                  ? displayRole
                   : isGuest()
-                    ? "Guest sandbox"
-                    : roleLabel[person.role] || person.role}
+                    ? t("Guest sandbox", "अतिथि डेमो")
+                    : displayRole}
                 {assignedSiteCount > 0
-                  ? ` · ${assignedSiteCount} site${assignedSiteCount === 1 ? "" : "s"}`
+                  ? isHi
+                    ? ` · ${assignedSiteCount} स्थल`
+                    : ` · ${assignedSiteCount} site${assignedSiteCount === 1 ? "" : "s"}`
                   : ""}
               </small>
             </div>
@@ -214,7 +232,7 @@ export function AppShell({
             <button
               type="button"
               className="menu-btn"
-              aria-label="Toggle menu"
+              aria-label={t("Toggle menu", "मेनू खोलें या बंद करें")}
               onClick={() => setMenuOpen((o) => !o)}
             >
               <Menu />
@@ -223,12 +241,9 @@ export function AppShell({
               <MapPin aria-hidden="true" />
               <span className="crumb-scope">{scopeLabel}</span>
               <ChevronRight className="crumb-scope" aria-hidden="true" />
-              <b>{hi ? current.hi : current.label}</b>
+              <b>{isHi ? current.hi : current.label}</b>
               <span className="topbar-role-badge">
-                <StatusBadge
-                  label={roleLabel[person.role] || person.role}
-                  tone={person.role}
-                />
+                <StatusBadge label={displayRole} tone={person.role} />
               </span>
               {person.status && person.status !== "active" && (
                 <StatusBadge label={person.status} />
@@ -241,26 +256,22 @@ export function AppShell({
               <span className="wx-top-chip">
                 <Snowflake aria-hidden="true" />
                 <span>
-                  {lowTempC}°C {online ? "low" : "sample"}
+                  {lowTempC}°C {online ? t("low", "न्यूनतम") : t("sample", "नमूना")}
                 </span>
                 <a
                   className="wx-top-src"
                   href="https://open-meteo.com/"
                   target="_blank"
-                  rel="noreferrer"
-                  title="Weather data by Open-Meteo.com"
+                  rel="noopener noreferrer"
+                  title={t("Weather data by Open-Meteo.com", "Open-Meteo.com से मौसम डेटा")}
                 >
                   Open-Meteo
                 </a>
               </span>
             )}
-            <ThemeToggleButton
-              theme={theme}
-              onToggle={toggleTheme}
-              compact
-            />
+            <ThemeToggleButton theme={theme} onToggle={toggleTheme} compact />
             <StatusBadge
-              label={online ? (hi ? "लाइव" : "Live") : hi ? "ऑफ़लाइन" : "Offline"}
+              label={online ? t("Live", "लाइव") : t("Offline", "ऑफ़लाइन")}
               tone={online ? "Live" : "Offline"}
             />
           </div>
@@ -269,7 +280,7 @@ export function AppShell({
         <main className="app-content">{children}</main>
       </div>
 
-      <nav className="mobile-bottom-nav" aria-label="Quick navigation">
+      <nav className="mobile-bottom-nav" aria-label={t("Quick navigation", "त्वरित नेविगेशन")}>
         {mobileRoutes.map((r) => {
           const Icon = r.icon;
           const active = routeKey === r.key;
@@ -282,7 +293,7 @@ export function AppShell({
               onClick={() => navigate(r.key)}
             >
               <Icon />
-              <span>{hi ? r.hi : r.label}</span>
+              <span>{isHi ? r.hi : r.label}</span>
             </button>
           );
         })}

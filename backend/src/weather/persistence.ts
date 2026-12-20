@@ -25,6 +25,9 @@ export interface WeatherStore {
 
 const COORD_EPSILON = 1e-6;
 const MAX_ERROR_LENGTH = 200;
+const MAX_CACHE_ENTRIES = 500;
+const REFRESH_CONCURRENCY = 5;
+const REFRESH_DEADLINE_MS = 22_000;
 type RefreshOutcome = "fetched" | "cache" | "dedup" | "failed";
 const inFlightRefreshes = new Map<string, Promise<RefreshOutcome>>();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -89,10 +92,24 @@ export class MemoryWeatherStore implements WeatherStore {
       this.gridCache.delete(gridKey);
       return undefined;
     }
+    this.gridCache.delete(gridKey);
+    this.gridCache.set(gridKey, entry);
     return clone(entry.weather);
   }
   async putGridCache(gridKey: string, weather: NormalizedWeather, ttlSeconds: number) {
-    this.gridCache.set(gridKey, { weather: clone(weather), expiresAt: Date.now() + ttlSeconds * 1000 });
+    const now = Date.now();
+    this.gridCache.delete(gridKey);
+    if (this.gridCache.size >= MAX_CACHE_ENTRIES) {
+      for (const [k, v] of this.gridCache) {
+        if (now >= v.expiresAt) this.gridCache.delete(k);
+      }
+      while (this.gridCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = this.gridCache.keys().next().value;
+        if (oldest === undefined) break;
+        this.gridCache.delete(oldest);
+      }
+    }
+    this.gridCache.set(gridKey, { weather: clone(weather), expiresAt: now + ttlSeconds * 1000 });
   }
   async getWeatherConfig(scope: string) {
     const cfg = this.configs.get(scope);
@@ -103,6 +120,8 @@ export class MemoryWeatherStore implements WeatherStore {
   }
 }
 
+type GridFetchResult = { weather: NormalizedWeather; source: "fetched" | "cache" };
+
 async function refreshSingleShelter(params: {
   scope: string;
   site: Site;
@@ -111,31 +130,48 @@ async function refreshSingleShelter(params: {
   config: WeatherConfig;
   store: WeatherStore;
   client: OpenMeteoClient;
-  gridResults: Map<string, NormalizedWeather>;
+  gridResults: Map<string, Promise<GridFetchResult>>;
   now: number;
 }): Promise<RefreshOutcome> {
   const { scope, site, coords, existing, config, store, client, gridResults, now } = params;
-  const grid = roundGridCoord(coords.lat, coords.lng, config.dedupGridDegrees, config.forecastDays);
+  const grid = roundGridCoord(
+    coords.lat,
+    coords.lng,
+    config.dedupGridDegrees,
+    config.forecastDays,
+    config.overnightStartHour,
+    config.overnightEndHour,
+    config.coldThresholds.exposureBelowC,
+  );
   const ttlSec = Math.max(60, Math.floor(config.refreshIntervalMinutes * 60));
 
   try {
-    let weather = gridResults.get(grid.gridKey);
-    let outcome: RefreshOutcome = "dedup";
-    if (!weather) {
-      const cached = await store.getGridCache(grid.gridKey);
-      if (cached) {
-        weather = cached;
-        outcome = "cache";
-        gridResults.set(grid.gridKey, cached);
-      } else {
+    let gridPromise = gridResults.get(grid.gridKey);
+    let outcome: RefreshOutcome;
+    if (gridPromise) {
+      outcome = "dedup";
+    } else {
+      gridPromise = (async (): Promise<GridFetchResult> => {
+        const cached = await store.getGridCache(grid.gridKey);
+        if (cached) {
+          return { weather: cached, source: "cache" };
+        }
         const fetched = await client.fetchForecast(grid.lat, grid.lng, config);
         // Store grid-rounded coordinates only so the shared cache holds no shelter PII.
-        weather = { ...fetched.weather, requestedLocation: { lat: grid.lat, lng: grid.lng } };
-        outcome = "fetched";
-        gridResults.set(grid.gridKey, weather);
-        await store.putGridCache(grid.gridKey, weather, ttlSec).catch(() => {});
-      }
+        const rounded = { ...fetched.weather, requestedLocation: { lat: grid.lat, lng: grid.lng } };
+        await store.putGridCache(grid.gridKey, rounded, ttlSec).catch((e) => {
+          console.warn("weather_grid_cache_write_failed", e instanceof Error ? e.name : "unknown");
+        });
+        return { weather: rounded, source: "fetched" };
+      })();
+      gridResults.set(grid.gridKey, gridPromise);
+      gridPromise.catch(() => {
+        if (gridResults.get(grid.gridKey) === gridPromise) gridResults.delete(grid.gridKey);
+      });
+      outcome = "fetched";
     }
+    const { weather, source } = await gridPromise;
+    if (outcome !== "dedup") outcome = source;
     const lastSuccessAt =
       outcome === "cache" && Number.isFinite(weather.fetchedAt) && weather.fetchedAt > 0 && weather.fetchedAt <= now
         ? weather.fetchedAt
@@ -173,7 +209,9 @@ async function refreshSingleShelter(params: {
       consecutiveFailures: (existing?.consecutiveFailures ?? 0) + 1,
     };
     preserved.freshness = computeFreshness(preserved, config, now);
-    await store.putShelterWeather(preserved).catch(() => {});
+    await store.putShelterWeather(preserved).catch((e) => {
+      console.warn("weather_error_record_write_failed", e instanceof Error ? e.name : "unknown");
+    });
     return "failed";
   }
 }
@@ -193,16 +231,22 @@ export async function refreshOrgWeather(params: {
     scope, total: activeShelters.length, fetched: 0, cacheHits: 0,
     dedupSaved: 0, skipped: 0, failed: 0, missingCoords: 0,
   };
-  const gridResults = new Map<string, NormalizedWeather>();
+  const gridResults = new Map<string, Promise<GridFetchResult>>();
   const minIntervalMs = config.refreshIntervalMinutes * 60_000;
+  const deadlineAt = Date.now() + REFRESH_DEADLINE_MS;
+  let nextIdx = 0;
 
-  for (const site of activeShelters) {
+  const processSite = async (site: Site): Promise<void> => {
+    if (Date.now() >= deadlineAt) {
+      summary.skipped += 1;
+      return;
+    }
     let existing: ShelterWeatherRecord | undefined;
     try {
       existing = await store.getShelterWeather(scope, site.id);
     } catch {
       summary.failed += 1;
-      continue;
+      return;
     }
     let coords: Coordinates;
     try {
@@ -220,7 +264,7 @@ export async function refreshOrgWeather(params: {
       } catch {
         summary.failed += 1;
       }
-      continue;
+      return;
     }
     const isRecent =
       !force &&
@@ -231,14 +275,14 @@ export async function refreshOrgWeather(params: {
       now - existing.lastSuccessAt < minIntervalMs;
     if (isRecent) {
       summary.skipped += 1;
-      continue;
+      return;
     }
     const flightKey = `${scope}:${site.id}`;
     const running = inFlightRefreshes.get(flightKey);
     if (running) {
       await running.catch(() => {});
       summary.skipped += 1;
-      continue;
+      return;
     }
     const flight = refreshSingleShelter({ scope, site, coords, existing, config, store, client, gridResults, now });
     inFlightRefreshes.set(flightKey, flight);
@@ -252,6 +296,17 @@ export async function refreshOrgWeather(params: {
     else if (outcome === "cache") summary.cacheHits += 1;
     else if (outcome === "dedup") summary.dedupSaved += 1;
     else summary.failed += 1;
-  }
+  };
+
+  const workers = Array.from(
+    { length: Math.min(REFRESH_CONCURRENCY, activeShelters.length) },
+    async () => {
+      while (nextIdx < activeShelters.length) {
+        const idx = nextIdx++;
+        await processSite(activeShelters[idx]);
+      }
+    },
+  );
+  await Promise.all(workers);
   return summary;
 }

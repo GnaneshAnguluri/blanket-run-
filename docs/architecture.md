@@ -1,12 +1,13 @@
 # Blanket Run — Architecture, RBAC & Security Specification
 
-## 1. Baseline Status (Stage 0)
-Recorded prior to modifying code:
-- Commit: `1b99916` (`main`), Node `v22.22.2` local (target runtime: Node `24` in `package.json`, `amplify.yml`, `backend/template.yaml`).
-- `npm test`: **6/6 passing** (`tests/dispatch.test.ts`).
-- `npm run build` (`tsc && vite build && npm run bundle`): **PASS** (`dist/` + `backend/dist/index.js` 3.1 MB).
-  - Non-blocking Vite 8 warning: extensionless relative imports in `vite.config.ts`, `backend/src/service.ts`, `backend/src/domain.ts`.
-- `npm run test:ui`: **Blocked** — `http://127.0.0.1:5185` reported as already in use during Playwright webServer startup (will inspect/resolve cleanly in Stage 6).
+## 1. Runtime & Verification Baseline
+- Target runtime: **Node `>=24`** (declared in `package.json` `engines`, `amplify.yml`, and `backend/template.yaml`).
+- `npm test`: **62/62 passing** (`tests/*.test.ts`).
+- `npm run typecheck` (`tsc`): **PASS**.
+- `npm run check:lines`: **PASS** (`80 weather/new modules all <= 350 lines`).
+- `npm run build` (`npm run build:web && npm run build:api`): builds `dist/` via `vite build` (`amplify.yml` runs `build:web` only) and bundles `backend/dist/index.js` + Cedar WASM via `build:api`.
+- `npm run test:ui`: Playwright E2E suite (`tests/ui.spec.ts`), using bundled Chromium by default (override with `PW_CHANNEL=chrome`).
+- Weather migration details and Open-Meteo compliance live in [docs/weather-migration.md](weather-migration.md).
 - `sam` CLI: not installed locally. `aws` CLI: access denied inside sandbox (no AWS deployment will be attempted without explicit authorization).
 
 ### Key Vulnerabilities & Gaps Identified in Baseline
@@ -135,15 +136,4 @@ Every authenticated user has an authoritative server-side `UserRecord` in `State
 
 No GSIs or table scans are required. Existing records without new optional fields are safely normalized by `normalizeState()`.
 
----
-
-## 6. Agent Ownership Map
-
-| Agent | Exclusive Files |
-| --- | --- |
-| Lead | `docs/architecture.md`, `packages/shared.ts`, `backend/src/service.ts`, `backend/src/aws.ts`, `vite.config.ts`, `playwright.config.ts`, integration |
-| Agent 2 (RBAC & Projections) | `backend/src/auth.ts`, `backend/src/projections.ts` |
-| Agent 3 (Domain & CRUD) | `backend/src/domain.ts` |
-| Agent 5 (AWS & Storage Security) | `backend/template.yaml`, `backend/src/cognito.ts`, `backend/src/uploads.ts` |
-| Agent 4 (Frontend Dashboards) | `index.html`, `frontend/api.ts`, `frontend/Map.tsx`, `frontend/style.css`, `frontend/main.tsx`, `frontend/components/*.tsx` |
-| Agent 6 (Testing & QA) | `tests/dispatch.test.ts`, `tests/rbac.test.ts`, `tests/crud.test.ts`, `tests/aws-security.test.ts`, `tests/ui.spec.ts` |
+See [docs/weather-migration.md](weather-migration.md) for the weather-specific DynamoDB items (`weather#<siteId>`, `wcfg`, `wcache`), Open-Meteo cadence, and rollback strategy.

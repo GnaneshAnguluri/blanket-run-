@@ -6,11 +6,14 @@ import {
   type State,
   active,
   demand,
+  effectiveNeedPriority,
   needState,
   sum,
 } from "../../packages/shared";
 import type { ShelterWeatherView } from "../../packages/weather-types";
+import { useI18n } from "../i18n/context";
 import { StatusBadge } from "./Shared";
+import { weatherStatusLabel } from "./ui/labels";
 import { fmtClock, fmtTemp } from "./weather/WeatherBadge";
 
 export type ShelterPriorityData = {
@@ -54,10 +57,10 @@ export function computeShelterPriorityData(
     totalDemand > 0 ? Math.min(100, Math.round((100 * delivered) / totalDemand)) : null;
 
   const topNeedPriority = openNeeds.some(
-    (n) => n.priority === "Critical" && demand(s, n).gap > 0,
+    (n) => effectiveNeedPriority(s, n) === "Critical" && demand(s, n).gap > 0,
   )
     ? "Critical"
-    : openNeeds.some((n) => n.priority === "High" && demand(s, n).gap > 0)
+    : openNeeds.some((n) => effectiveNeedPriority(s, n) === "High" && demand(s, n).gap > 0)
       ? "High"
       : openNeeds.length > 0
         ? "Normal"
@@ -91,6 +94,7 @@ export function ShelterPriorityCard({
   onPlanSupply?: () => void;
   onViewWeather?: () => void;
 }) {
+  const { t, hi, lang } = useI18n();
   const { site: sh, weatherView } = data;
   const riskLevel = weatherView?.risk.level ?? "Unknown";
   const freshness = weatherView?.weather.freshness ?? "unavailable";
@@ -108,10 +112,10 @@ export function ShelterPriorityCard({
 
   const shortageLabel =
     data.shortage >= 20
-      ? "Severe"
+      ? "Severe shortage"
       : data.shortage > 0
-        ? "Open gap"
-        : "Covered";
+        ? "Shortage open"
+        : "No shortage";
   const shortageTone =
     data.shortage >= 20
       ? "Critical"
@@ -119,9 +123,13 @@ export function ShelterPriorityCard({
         ? "High"
         : "Normal";
 
-  const occupancyLabel = sh.occupancy != null ? `${sh.occupancy}` : "Not set";
+  const occupancyLabel = sh.occupancy != null ? `${sh.occupancy}` : t("Not set", "दर्ज नहीं");
   const incomingLabel =
-    data.incoming > 0 ? `${data.incoming} incoming` : "None confirmed";
+    data.incoming > 0
+      ? hi
+        ? `${data.incoming} मार्ग में`
+        : `${data.incoming} incoming`
+      : "None confirmed";
 
   return (
     <article className="panel stack-sm">
@@ -131,52 +139,61 @@ export function ShelterPriorityCard({
           <small className="row" style={{ gap: 4 }}>
             <MapPin aria-hidden="true" /> {sh.ward} · ID {sh.id}
             {weatherView?.weather.lastSuccessAt
-              ? ` · Updated ${fmtClock(weatherView.weather.lastSuccessAt)}`
+              ? ` · ${t("Updated", "अद्यतन")} ${fmtClock(weatherView.weather.lastSuccessAt)}`
               : ""}
           </small>
         </div>
         <div className="row">
           <StatusBadge label={badgeLabel} />
-          <StatusBadge label={freshness} />
+          {freshness !== "fresh" && (
+            <StatusBadge
+              label={weatherStatusLabel(freshness, lang)}
+              tone={freshness === "invalid" ? "Critical" : "Elevated"}
+            />
+          )}
         </div>
       </div>
 
       <div className="meta-grid">
         <div>
-          <small>Occupancy</small>
+          <small>{t("Occupancy", "उपस्थिति")}</small>
           <b className="tabular">{occupancyLabel}</b>
-          <small>{sh.occupancy != null ? "Current count" : "Update in Sites"}</small>
+          <small>{sh.occupancy != null ? t("Current count", "वर्तमान संख्या") : t("Update in Sites", "स्थल प्रबंधन में दर्ज करें")}</small>
         </div>
         <div>
-          <small>Estimated demand</small>
+          <small>{t("Estimated demand", "अनुमानित माँग")}</small>
           <b className="tabular">{data.totalDemand}</b>
           <small>
             {data.forecastExtra > 0
-              ? `${data.approvedDemand} req + ${data.forecastExtra} wx`
-              : "Approved requests"}
+              ? hi
+                ? `${data.approvedDemand} स्वीकृत + ${data.forecastExtra} पूर्वानुमान`
+                : `${data.approvedDemand} approved + ${data.forecastExtra} forecast`
+              : t("Approved requests", "स्वीकृत अनुरोध")}
           </small>
         </div>
         <div>
-          <small>Delivered stock</small>
+          <small>{t("Delivered / received stock", "वितरित / प्राप्त भंडार")}</small>
           <b className="tabular">{data.delivered}</b>
-          <small>At this shelter</small>
+          <small>{t("At this shelter", "इस आश्रय स्थल पर")}</small>
         </div>
         <div>
-          <small>Outstanding shortage</small>
+          <small>{t("Outstanding shortage", "बकाया कमी")}</small>
           <b className={`tabular${data.shortage > 0 ? " text-danger" : " text-success"}`}>
             {data.shortage}
           </b>
-          <small>Items remaining</small>
+          <small>{t("Items remaining", "शेष वस्तुएँ")}</small>
         </div>
       </div>
 
       <div>
         <div className="between">
           <small>
-            Supply coverage:{" "}
+            {t("Supply coverage", "आपूर्ति कवरेज")}:{" "}
             {data.totalDemand > 0
-              ? `${data.delivered} of ${data.totalDemand} covered`
-              : "No active request"}
+              ? hi
+                ? `${data.totalDemand} में से ${data.delivered} पूर्ण`
+                : `${data.delivered} of ${data.totalDemand} covered`
+              : t("No active request", "कोई सक्रिय अनुरोध नहीं")}
           </small>
           <b className="tabular" style={{ fontSize: "var(--text-xs)" }}>
             {data.coveragePct != null ? `${data.coveragePct}%` : "—"}
@@ -189,25 +206,25 @@ export function ShelterPriorityCard({
 
       <div className="op-item" style={{ gap: 6 }}>
         <small style={{ fontWeight: 600, color: "var(--text)" }}>
-          Why this shelter is prioritised
+          {t("Why this shelter is prioritised", "इस आश्रय स्थल को प्राथमिकता क्यों दी गई है")}
         </small>
         <div className="between">
-          <small>Weather exposure ({fmtTemp(overnightMin)} low)</small>
+          <small>{t("Weather exposure", "मौसम जोखिम")} ({fmtTemp(overnightMin)} {t("low", "न्यूनतम")})</small>
           <StatusBadge label={`${riskLevel} risk`} tone={riskLevel} />
         </div>
         <div className="between">
-          <small>Supply shortage</small>
+          <small>{t("Supply shortage", "आपूर्ति कमी")}</small>
           <StatusBadge label={shortageLabel} tone={shortageTone} />
         </div>
         <div className="between">
-          <small>Occupancy data</small>
+          <small>{t("Occupancy data", "उपस्थिति डेटा")}</small>
           <StatusBadge
-            label={sh.occupancy != null ? "Configured" : "Missing"}
+            label={sh.occupancy != null ? "Recorded" : "Not recorded"}
             tone={sh.occupancy != null ? "Normal" : "Elevated"}
           />
         </div>
         <div className="between">
-          <small>Incoming supply</small>
+          <small>{t("Incoming supply", "आने वाली आपूर्ति")}</small>
           <StatusBadge
             label={incomingLabel}
             tone={data.incoming > 0 ? "Transit" : "Normal"}
@@ -221,16 +238,16 @@ export function ShelterPriorityCard({
           className="primary sm"
           onClick={() => onViewShelter(sh.id)}
         >
-          View shelter <ArrowRight />
+          {t("View shelter", "आश्रय स्थल देखें")} <ArrowRight />
         </button>
         {onPlanSupply && (
           <button type="button" className="sm" onClick={onPlanSupply}>
-            Plan supply
+            {t("Prepare supply proposal", "आपूर्ति प्रस्ताव तैयार करें")}
           </button>
         )}
         {onViewWeather && (
           <button type="button" className="sm ghost" onClick={onViewWeather}>
-            <CloudSnow /> Weather
+            <CloudSnow /> {t("Weather", "मौसम")}
           </button>
         )}
       </div>
