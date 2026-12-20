@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n/context";
 import { JOURNEY_STAGES, LANDING_COPY } from "../../i18n/landing";
 import { ReliefJourneyFallback } from "./ReliefJourneyFallback";
 
-export type ReliefJourneyProps = { activeStage: number; onSelectStage: (stageId: number) => void };
+export type ReliefJourneyProps = { activeStage: number; onSelectStage: (stageId: number) => void; compact?: boolean };
 
 const POS: readonly [number, number][] = [
   [-5.4, 2.7], [-5.6, -0.3], [-3.8, -3.1], [-1.0, -4.1],
@@ -114,7 +114,7 @@ const btnStyle: React.CSSProperties = {
   background: "var(--surface)", color: "var(--text)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer",
 };
 
-export function ReliefJourney3D({ activeStage, onSelectStage }: ReliefJourneyProps) {
+export function ReliefJourney3D({ activeStage, onSelectStage, compact = false }: ReliefJourneyProps) {
   const { t } = useI18n();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [fallback, setFallback] = useState(false);
@@ -311,8 +311,8 @@ export function ReliefJourney3D({ activeStage, onSelectStage }: ReliefJourneyPro
   const resetView = () => { flyRef.current = { pos: DEF_CAM.clone(), tgt: DEF_TGT.clone() }; };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "var(--radius-xl)", padding: 14, boxShadow: "var(--shadow-sm)" }}>
-      <div style={{ position: "relative", height: 420, borderRadius: "var(--radius-lg)", overflow: "hidden", border: "1px solid var(--border)" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: compact ? 8 : 12, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: compact ? "var(--radius-lg)" : "var(--radius-xl)", padding: compact ? 8 : 14, boxShadow: compact ? "none" : "var(--shadow-sm)" }}>
+      <div style={{ position: "relative", height: compact ? 320 : 420, borderRadius: "var(--radius-lg)", overflow: "hidden", border: "1px solid var(--border)" }}>
         <div ref={mountRef} style={{ width: "100%", height: "100%" }} aria-label={t(LANDING_COPY.journey.sceneTitle[0], LANDING_COPY.journey.sceneTitle[1])} />
         <div style={{ position: "absolute", top: 10, left: 10, right: 10, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
           <span style={{ maxWidth: 340, padding: "5px 10px", borderRadius: "var(--radius-md)", background: "var(--tooltip-bg)", border: "1px solid var(--border)", color: "var(--text-secondary)", fontSize: "var(--text-xs)", lineHeight: 1.35, boxShadow: "var(--shadow-xs)" }}>

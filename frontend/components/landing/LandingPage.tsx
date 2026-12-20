@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ArrowRight,
   Building2,
@@ -20,13 +20,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "../../i18n/context";
-import { LANDING_COPY } from "../../i18n/landing";
+import { JOURNEY_STAGES, LANDING_COPY } from "../../i18n/landing";
 import { CentreLocator } from "./CentreLocator";
+import { Hero3DCard } from "./Hero3DCard";
 import { JourneySection } from "./JourneySection";
 import { LandingNav } from "./LandingNav";
 import "./landing.css";
-
-const HeroBlanket3D = lazy(() => import("./HeroBlanket3D"));
 
 const MISSION_ICONS: readonly LucideIcon[] = [
   HeartHandshake,
@@ -93,6 +92,29 @@ const ROLE_CARDS: readonly RoleCard[] = [
 
 export function LandingPage({ onOpenAuth }: { onOpenAuth: () => void }) {
   const { t, roleName } = useI18n();
+  const [activeStage, setActiveStage] = useState<number>(1);
+  const [autoPlay, setAutoPlay] = useState<boolean>(() => {
+    try {
+      return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch {
+      return true;
+    }
+  });
+  const [hoverPaused, setHoverPaused] = useState(false);
+
+  const selectStage = useCallback((stageId: number, manual = true) => {
+    const clamped = Math.max(1, Math.min(JOURNEY_STAGES.length, stageId));
+    setActiveStage(clamped);
+    if (manual) setAutoPlay(false);
+  }, []);
+
+  useEffect(() => {
+    if (!autoPlay || hoverPaused) return;
+    const timer = window.setInterval(() => {
+      setActiveStage((prev) => (prev % JOURNEY_STAGES.length) + 1);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [autoPlay, hoverPaused]);
 
   return (
     <div className="lp-root">
@@ -126,41 +148,13 @@ export function LandingPage({ onOpenAuth }: { onOpenAuth: () => void }) {
                 </div>
               </div>
 
-              <div className="lp-hero-visual">
-                <div className="lp-weave-card">
-                  <span className="lp-3d-chip">
-                    <Compass aria-hidden="true" />
-                    <span>{t("Drag to rotate · Interactive 3D", "घुमाने के लिए खींचें · इंटरैक्टिव 3D")}</span>
-                  </span>
-                  <Suspense
-                    fallback={
-                      <svg className="lp-weave-svg" viewBox="0 0 360 300" fill="none" aria-hidden="true">
-                        <path d="M98 112L180 68L262 112V194L180 238L98 194Z" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.5" strokeOpacity="0.4" />
-                        <path d="M126 144L180 114L234 144L180 174Z" fill="var(--primary)" fillOpacity="0.24" stroke="var(--primary)" strokeWidth="1.5" />
-                      </svg>
-                    }
-                  >
-                    <HeroBlanket3D />
-                  </Suspense>
-
-                  <div className="lp-node-strip">
-                    <a href="#mission" className="lp-node">
-                      <HeartHandshake />
-                      <span>{t("Community", "समुदाय")}</span>
-                    </a>
-                    <ArrowRight className="lp-node-arrow" />
-                    <a href="#centres" className="lp-node is-hub">
-                      <Building2 />
-                      <span>{t("Centre", "केंद्र")}</span>
-                    </a>
-                    <ArrowRight className="lp-node-arrow" />
-                    <a href="#how-it-works" className="lp-node is-shelter">
-                      <House />
-                      <span>{t("Shelter", "आश्रय")}</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
+              <Hero3DCard
+                activeStage={activeStage}
+                autoPlay={autoPlay}
+                onSelectStage={selectStage}
+                onToggleAutoPlay={() => setAutoPlay((p) => !p)}
+                onHoverChange={setHoverPaused}
+              />
             </div>
 
             <div className="lp-pillars">
@@ -219,7 +213,12 @@ export function LandingPage({ onOpenAuth }: { onOpenAuth: () => void }) {
           </div>
         </section>
 
-        <JourneySection />
+        <JourneySection
+          activeStage={activeStage}
+          autoPlay={autoPlay}
+          onSelectStage={selectStage}
+          onToggleAutoPlay={() => setAutoPlay((p) => !p)}
+        />
 
         <CentreLocator />
 

@@ -1,4 +1,4 @@
-import React, { Component, Suspense, lazy, useState } from "react";
+import React from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,6 +10,8 @@ import {
   HeartHandshake,
   MapPin,
   Package,
+  Pause,
+  Play,
   ShieldCheck,
   Truck,
   type LucideIcon,
@@ -17,8 +19,6 @@ import {
 import { useI18n } from "../../i18n/context";
 import { JOURNEY_STAGES, LANDING_COPY } from "../../i18n/landing";
 import { ReliefJourneyFallback } from "./ReliefJourneyFallback";
-
-const ReliefJourney3D = lazy(() => import("./ReliefJourney3D"));
 
 const STAGE_ICONS: Record<number, LucideIcon> = {
   1: Package,
@@ -31,39 +31,26 @@ const STAGE_ICONS: Record<number, LucideIcon> = {
   8: HeartHandshake,
 };
 
-type BoundaryProps = {
-  fallback: React.ReactNode;
-  children: React.ReactNode;
-};
-
-class JourneyErrorBoundary extends Component<BoundaryProps, { hasError: boolean }> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) return this.props.fallback;
-    return this.props.children;
-  }
-}
-
-export function JourneySection() {
+export function JourneySection({
+  activeStage,
+  autoPlay,
+  onSelectStage,
+  onToggleAutoPlay,
+}: {
+  activeStage: number;
+  autoPlay: boolean;
+  onSelectStage: (stageId: number, manual?: boolean) => void;
+  onToggleAutoPlay: () => void;
+}) {
   const { t } = useI18n();
-  const [activeStage, setActiveStage] = useState<number>(1);
   const current = JOURNEY_STAGES.find((s) => s.id === activeStage) ?? JOURNEY_STAGES[0];
   const CurrentIcon = STAGE_ICONS[current.id] ?? Package;
   const progressPct = (current.id / JOURNEY_STAGES.length) * 100;
 
-  const selectStage = (id: number) => {
-    const clamped = Math.max(1, Math.min(JOURNEY_STAGES.length, id));
-    setActiveStage(clamped);
+  const stepBy = (delta: number) => {
+    const next = ((current.id - 1 + delta + JOURNEY_STAGES.length) % JOURNEY_STAGES.length) + 1;
+    onSelectStage(next, true);
   };
-
-  const fallbackNode = (
-    <ReliefJourneyFallback activeStage={activeStage} onSelectStage={selectStage} />
-  );
 
   return (
     <section id="how-it-works" className="lp-section lp-section-alt">
@@ -88,7 +75,7 @@ export function JourneySection() {
                 <button
                   type="button"
                   aria-current={isActive ? "step" : undefined}
-                  onClick={() => selectStage(stage.id)}
+                  onClick={() => onSelectStage(stage.id, true)}
                 >
                   <span className="lp-step-node" aria-hidden="true">
                     <Icon />
@@ -124,19 +111,18 @@ export function JourneySection() {
             <div className="lp-stage-nav">
               <button
                 type="button"
-                className="sm"
-                disabled={current.id <= 1}
-                onClick={() => selectStage(current.id - 1)}
+                className={`sm lp-autoplay-btn${autoPlay ? " is-playing" : ""}`}
+                aria-pressed={autoPlay}
+                onClick={onToggleAutoPlay}
               >
+                {autoPlay ? <Pause /> : <Play />}
+                <span>{autoPlay ? t("Pause cycle", "रोकें") : t("Auto-play", "स्वतः चलें")}</span>
+              </button>
+              <button type="button" className="sm" onClick={() => stepBy(-1)}>
                 <ArrowLeft />
                 <span>{t(...LANDING_COPY.journey.prev)}</span>
               </button>
-              <button
-                type="button"
-                className="sm"
-                disabled={current.id >= JOURNEY_STAGES.length}
-                onClick={() => selectStage(current.id + 1)}
-              >
+              <button type="button" className="sm" onClick={() => stepBy(1)}>
                 <span>{t(...LANDING_COPY.journey.next)}</span>
                 <ArrowRight />
               </button>
@@ -167,26 +153,29 @@ export function JourneySection() {
               <span>{t(...LANDING_COPY.journey.findNearby)}</span>
               <ArrowRight />
             </a>
+            <a href="#home" className="lp-inline-cta">
+              <span>{t("Focus in 3D view", "3D दृश्य में देखें")}</span>
+              <ArrowRight />
+            </a>
           </div>
         </div>
 
         <div className="lp-scene-wrap">
           <div className="lp-scene-head">
             <div>
-              <span className="lp-eyebrow">{t(...LANDING_COPY.journey.sceneEyebrow)}</span>
-              <h3>{t(...LANDING_COPY.journey.sceneTitle)}</h3>
-              <p>{t(...LANDING_COPY.journey.sceneHint)}</p>
+              <span className="lp-eyebrow">{t("Connected overview", "संबद्ध अवलोकन")}</span>
+              <h3>{t("Full eight-stage relief map", "संपूर्ण आठ-चरणीय राहत मानचित्र")}</h3>
+              <p>{t("Select any station below to jump straight to that stage in the cycle and 3D diorama above.", "चक्र और ऊपर दिए गए 3D दृश्य में सीधे उस चरण पर जाने के लिए नीचे किसी भी स्टेशन को चुनें।")}</p>
             </div>
             <span className="lp-stage-pill tabular">
               {t(...LANDING_COPY.journey.stagePrefix)} {current.code}: {t(...current.title)}
             </span>
           </div>
           <div className="lp-scene-frame">
-            <JourneyErrorBoundary fallback={fallbackNode}>
-              <Suspense fallback={fallbackNode}>
-                <ReliefJourney3D activeStage={activeStage} onSelectStage={selectStage} />
-              </Suspense>
-            </JourneyErrorBoundary>
+            <ReliefJourneyFallback
+              activeStage={activeStage}
+              onSelectStage={(id) => onSelectStage(id, true)}
+            />
           </div>
         </div>
       </div>

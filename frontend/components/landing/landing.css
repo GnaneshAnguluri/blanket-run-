@@ -69,7 +69,7 @@ html { scroll-behavior: smooth; }
     radial-gradient(620px 360px at 14% 8%, var(--secondary-soft), transparent 70%), var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.lp-hero-grid { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); gap: 40px; align-items: center; }
+.lp-hero-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 36px; align-items: center; }
 .lp-hero-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
 .lp-hero-copy h1 { font-size: clamp(2.15rem, 4.4vw, 3.45rem); line-height: 1.08; letter-spacing: -0.03em; max-width: 15ch; }
 .lp-hero-lead { color: var(--text-secondary); font-size: clamp(0.98rem, 1.35vw, 1.12rem); line-height: 1.62; max-width: 54ch; }
@@ -234,6 +234,11 @@ html { scroll-behavior: smooth; }
 
 /* 3D Hero Chip & Tactile Card Elevation */
 .lp-weave-card { position: relative; }
+.lp-hero-3d-card { padding: 14px; gap: 10px; }
+.lp-3d-chip.lp-3d-chip-inline { position: static; pointer-events: auto; }
+.lp-autoplay-btn { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.lp-autoplay-btn.is-playing { background: var(--primary-soft); border-color: var(--primary-border); color: var(--accent-text); }
+.lp-stage-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .lp-3d-chip {
   position: absolute; top: 14px; left: 14px; z-index: 2;
   display: inline-flex; align-items: center; gap: 6px;
