@@ -208,7 +208,7 @@ function App() {
         </article>
       ) : (
         <fieldset disabled={session.busy}>
-          {routeKey === "overview" && <DashboardView s={s} user={p.id} isRunner={isRunner} isStaff={isStaff} busy={session.busy} submit={session.submit} onNavigate={go} t={t} />}
+          {routeKey === "overview" && <DashboardView s={s} person={p} user={p.id} isRunner={isRunner} isStaff={isStaff} busy={session.busy} submit={session.submit} onNavigate={go} t={t} />}
           {routeKey === "intake" && <IntakeView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
           {routeKey === "route" && <RouteView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}
           {routeKey === "shelters" && <SheltersView s={s} person={p} busy={session.busy} submit={session.submit} t={t} />}

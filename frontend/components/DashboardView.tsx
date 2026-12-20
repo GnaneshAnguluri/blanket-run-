@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -8,37 +8,36 @@ import {
   Truck,
 } from "lucide-react";
 import {
+  type Person,
   type State,
   active,
   clean,
-  matches,
   site,
   stock,
   sum,
 } from "../../packages/shared";
+import type { OrgWeatherSummary } from "../../packages/weather-types";
+import { fetchWeather } from "../api";
 import WinterMap from "../Map";
 import type { SubmitFn } from "./AdminViews";
-import { ShelterCoverageGrid } from "./ShelterCoverageGrid";
+import { DataQualityPanel } from "./DataQualityPanel";
 import {
-  EmptyState,
-  MetricSummary,
-  PhotoButton,
-  StatusBadge,
-  plural,
-  values,
-} from "./Shared";
+  PointManagerDashboard,
+  ShelterStaffDashboard,
+  VolunteerDashboard,
+} from "./RoleDashboards";
+import { ShelterDetailView } from "./ShelterDetailView";
+import { ShelterPriorityQueue } from "./ShelterPriorityQueue";
+import { EmptyState, MetricSummary, StatusBadge, plural } from "./Shared";
 
 export function DashboardView({
   s,
-  user,
+  person,
   isRunner,
-  isStaff,
-  busy,
-  submit,
   onNavigate,
-  t,
 }: {
   s: State;
+  person?: Person;
   user: string;
   isRunner: boolean;
   isStaff: boolean;
@@ -47,16 +46,65 @@ export function DashboardView({
   onNavigate: (key: string) => void;
   t: (a: string, b: string) => string;
 }) {
+  const [selectedShelterId, setSelectedShelterId] = useState<string | null>(null);
+  const [weatherSummary, setWeatherSummary] = useState<OrgWeatherSummary | null>(null);
+
+  const role = person?.role ?? "admin";
+  const canReadWeather = role !== "volunteer";
+
+  useEffect(() => {
+    if (!canReadWeather) return;
+    let mounted = true;
+    fetchWeather()
+      .then((res) => {
+        if (mounted) setWeatherSummary(res.summary);
+      })
+      .catch(() => {
+        if (mounted) setWeatherSummary(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [canReadWeather, s.version]);
+
+  if (selectedShelterId) {
+    const wxView = weatherSummary?.shelters.find((v) => v.siteId === selectedShelterId);
+    return (
+      <ShelterDetailView
+        s={s}
+        siteId={selectedShelterId}
+        weatherView={wxView}
+        onBack={() => setSelectedShelterId(null)}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+
+  if (role === "point_manager") {
+    return <PointManagerDashboard s={s} onNavigate={onNavigate} />;
+  }
+  if (role === "shelter_staff") {
+    return (
+      <ShelterStaffDashboard
+        s={s}
+        weatherSummary={weatherSummary}
+        onSelectShelter={setSelectedShelterId}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+  if (role === "volunteer" && person) {
+    return <VolunteerDashboard s={s} person={person} onNavigate={onNavigate} />;
+  }
+
+  // Admin & Coordinator dashboard
   const runs = s.claims.filter(active);
   const moving = runs.filter((c) => c.status !== "Reserved");
   const alerts = runs.filter((c) => c.surplus);
   const available = sum(s.lots, (l) => (clean(l) ? stock(s, l).left : 0));
   const held = sum(s.lots, (l) => (l.condition === "Needs wash" ? l.qty : 0));
   const delivered = sum(s.lots, (l) => stock(s, l).delivered);
-  const candidates = isRunner ? matches(s, user) : [];
-  const candidateLots = Array.from(new Set(candidates.map((x) => x.l)));
   const locationName = (id: string) => site(s, id)?.name || id;
-  const points = s.sites.filter((x) => x.kind === "point");
 
   return (
     <div className="stack">
@@ -67,18 +115,13 @@ export function DashboardView({
             <span>
               <b>
                 {sum(alerts, (c) => c.surplus)} surplus{" "}
-                {sum(alerts, (c) => c.surplus) === 1 ? "item" : "items"} need
-                redirection
+                {sum(alerts, (c) => c.surplus) === 1 ? "item" : "items"} need redirection
               </b>{" "}
               ({alerts.map((c) => c.user).join(", ")})
             </span>
           </div>
           {isRunner && (
-            <button
-              type="button"
-              className="sm"
-              onClick={() => onNavigate("route")}
-            >
+            <button type="button" className="sm" onClick={() => onNavigate("route")}>
               Open My route <ArrowRight />
             </button>
           )}
@@ -86,37 +129,19 @@ export function DashboardView({
       )}
 
       <div className="kpis">
-        <MetricSummary
-          icon={Package}
-          label="Available"
-          value={available}
-          sublabel="Clean items"
-          tone="success"
-        />
-        <MetricSummary
-          icon={Shirt}
-          label="Quarantined"
-          value={held}
-          sublabel="Awaiting wash"
-          tone="warning"
-        />
-        <MetricSummary
-          icon={Truck}
-          label="In transit"
-          value={sum(moving, (c) => c.qty)}
-          sublabel={plural(moving.length, "run")}
-          tone="secondary"
-        />
-        <MetricSummary
-          icon={CheckCircle2}
-          label="Delivered"
-          value={delivered}
-          sublabel="Verified items"
-          tone="primary"
-        />
+        <MetricSummary icon={Package} label="Available" value={available} sublabel="Clean hub items" tone="success" />
+        <MetricSummary icon={Shirt} label="Quarantined" value={held} sublabel="Awaiting wash" tone="warning" />
+        <MetricSummary icon={Truck} label="In transit" value={sum(moving, (c) => c.qty)} sublabel={plural(moving.length, "run")} tone="secondary" />
+        <MetricSummary icon={CheckCircle2} label="Delivered" value={delivered} sublabel="Verified items" tone="primary" />
       </div>
 
-      <ShelterCoverageGrid s={s} isStaff={isStaff} onNavigate={onNavigate} />
+      <ShelterPriorityQueue
+        s={s}
+        weatherSummary={weatherSummary}
+        onSelectShelter={setSelectedShelterId}
+        onPlanSupply={() => onNavigate("analytics")}
+        onViewWeather={() => onNavigate("weather")}
+      />
 
       <div className="grid wide">
         <article className="mapbox">
@@ -138,11 +163,7 @@ export function DashboardView({
               Active runs <span className="count-pill">{runs.length}</span>
             </h2>
             {isRunner && (
-              <button
-                type="button"
-                className="ghost sm"
-                onClick={() => onNavigate("route")}
-              >
+              <button type="button" className="ghost sm" onClick={() => onNavigate("route")}>
                 My route
               </button>
             )}
@@ -154,19 +175,14 @@ export function DashboardView({
               return (
                 <section className="op-item" key={c.id}>
                   <div className="between">
-                    <b>
-                      {c.user} · {c.qty} {l?.item || "items"}
-                    </b>
+                    <b>{c.user} · {c.qty} {l?.item || "items"}</b>
                     <StatusBadge label={c.status} />
                   </div>
                   <small>
-                    {l ? locationName(l.site) : c.lot} -&gt;{" "}
-                    {n ? locationName(n.site) : c.need}
+                    {l ? locationName(l.site) : c.lot} -&gt; {n ? locationName(n.site) : c.need}
                   </small>
                   {!!c.surplus && (
-                    <small className="text-danger">
-                      {c.surplus} surplus needs redirection
-                    </small>
+                    <small className="text-danger">{c.surplus} surplus needs redirection</small>
                   )}
                 </section>
               );
@@ -176,108 +192,11 @@ export function DashboardView({
         </article>
       </div>
 
-      <div className="grid two">
-        <article>
-          <div className="panel-header">
-            <h2>
-              Collection points <span className="count-pill">{points.length}</span>
-            </h2>
-          </div>
-          {points.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Site</th>
-                    <th>Status</th>
-                    <th>Clean stock</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {points.map((x) => {
-                    const items = s.lots
-                      .filter((l) => l.site === x.id && clean(l) && stock(s, l).left)
-                      .map((l) => `${stock(s, l).left} ${l.item}`);
-                    return (
-                      <tr key={x.id}>
-                        <td>
-                          <b>{x.name}</b>
-                          <small>{x.ward}</small>
-                        </td>
-                        <td>
-                          <StatusBadge label={x.status ?? "active"} />
-                        </td>
-                        <td>{items.join(", ") || "No clean stock"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState title="No collection points in view" />
-          )}
-        </article>
-
-        {isRunner && (
-          <article>
-            <div className="panel-header">
-              <h2>
-                Matched pickups <span className="count-pill">{candidateLots.length}</span>
-              </h2>
-            </div>
-            {!candidateLots.length && (
-              <EmptyState title="No whole bundles fit your vehicle and open requests." />
-            )}
-            {candidateLots.map((l) => {
-              const x = stock(s, l);
-              const opts = candidates.filter((m) => m.l.id === l.id);
-              return (
-                <section className="op-item" key={l.id}>
-                  <div className="between">
-                    <b>
-                      {l.item} x {x.left}
-                    </b>
-                    <StatusBadge label={l.condition} />
-                  </div>
-                  <small>
-                    {locationName(l.site)} · {l.size} · Warmth {l.warmth} · {l.id}
-                  </small>
-                  <small>
-                    {x.reserved} reserved · {x.moving} moving · {x.delivered} delivered
-                  </small>
-                  {l.photo && (
-                    <div className="row">
-                      <PhotoButton photoKey={l.photo} title={`Lot ${l.id}`} />
-                    </div>
-                  )}
-                  {opts.length > 0 && (
-                    <form
-                      className="inline"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const f = values(e.currentTarget);
-                        submit("claim", { lot: l.id, need: String(f.need || "") }, e.currentTarget);
-                      }}
-                    >
-                      <select aria-label="Destination" name="need">
-                        {opts.map((m) => (
-                          <option value={m.n.id} key={m.n.id}>
-                            {locationName(m.n.site)} ({m.km.toFixed(1)} km)
-                          </option>
-                        ))}
-                      </select>
-                      <button className="primary" disabled={busy}>
-                        {t("Claim", "आरक्षित करें")}
-                      </button>
-                    </form>
-                  )}
-                </section>
-              );
-            })}
-          </article>
-        )}
-      </div>
+      <DataQualityPanel
+        s={s}
+        weatherSummary={weatherSummary}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }
